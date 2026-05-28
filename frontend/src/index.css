@@ -1,0 +1,104 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Light mode (default) ── */
+:root {
+  --accent:          #0E8B8B;
+  --accent-light:    #0FAAAA;
+  --accent-dim:      rgba(14, 139, 139, 0.12);
+  --accent-border:   rgba(14, 139, 139, 0.35);
+  --accent-text:     #0A6B6B;
+
+  --bg:              #FFFFFF;
+  --bg-mid:          #F7F4F0;
+  --bg-card:         #FAFAF8;
+  --bg-card-hover:   #F2EFEA;
+  --bg-nav:          rgba(255, 255, 255, 0.95);
+  --bg-dark-panel:   #1C1714;
+
+  --text-primary:    #1A1410;
+  --text-secondary:  #5A4A3A;
+  --text-muted:      #8A7A6A;
+  --text-on-dark:    #F0EDE8;       /* always light — for text ON dark panels */
+
+  --border:          rgba(196, 180, 154, 0.3);
+  --border-strong:   rgba(196, 180, 154, 0.5);
+  --border-subtle:   rgba(0, 0, 0, 0.08);
+  --shadow:          rgba(0, 0, 0, 0.06);
+
+  --scrollbar-track: #F7F4F0;
+}
+
+/* ── Dark mode ── */
+[data-theme="dark"] {
+  --accent:          #10B8B8;
+  --accent-light:    #14D4D4;
+  --accent-dim:      rgba(16, 184, 184, 0.14);
+  --accent-border:   rgba(16, 184, 184, 0.3);
+  --accent-text:     #10B8B8;
+
+  --bg:              #0C0C0C;
+  --bg-mid:          #141414;
+  --bg-card:         #1C1C1C;
+  --bg-card-hover:   #252525;
+  --bg-nav:          rgba(10, 10, 10, 0.96);
+  --bg-dark-panel:   #171B1B;
+
+  --text-primary:    #EDE9E3;       /* warm off-white — easy to read */
+  --text-secondary:  #B8A898;       /* light warm gray */
+  --text-muted:      #7A6E64;       /* visible but subdued */
+  --text-on-dark:    #EDE9E3;       /* same — both modes light on dark panels */
+
+  --border:          rgba(255, 255, 255, 0.08);
+  --border-strong:   rgba(255, 255, 255, 0.14);
+  --border-subtle:   rgba(255, 255, 255, 0.06);
+  --shadow:          rgba(0, 0, 0, 0.5);
+
+  --scrollbar-track: #141414;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: 'DM Sans', 'Helvetica Neue', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background 0.3s ease, color 0.3s ease;
+}
+
+/* ── Text selection ── */
+::selection {
+  background: rgba(14, 139, 139, 0.18);
+  color: var(--text-primary);
+}
+
+/* ── Focus rings ── */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar       { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent-light); }
+
+button { font-family: 'DM Sans', sans-serif; }
+
+/* ── Shared keyframes ── */
+@keyframes shimmerSlide {
+  0%   { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+@keyframes pulseGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(14,139,139,0.4); }
+  50%       { box-shadow: 0 0 0 6px rgba(14,139,139,0); }
+}

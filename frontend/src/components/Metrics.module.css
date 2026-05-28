@@ -1,0 +1,194 @@
+.wrapper { padding-top: 64px; }
+
+.section {
+  padding: 80px 60px;
+  max-width: 1100px;
+  margin: 0 auto;
+  animation: fadeUp 0.5s ease forwards;
+}
+
+.tag {
+  display: inline-block;
+  background: rgba(14, 139, 139, 0.2);
+  border: 1px solid rgba(14, 139, 139, 0.4);
+  color: #E8A0B0;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 2px;
+  font-weight: 500;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: clamp(48px, 6vw, 72px);
+  letter-spacing: 0.03em;
+  margin-bottom: 12px;
+}
+
+.accent { color: var(--accent); }
+
+.subtitle {
+  color: var(--text-muted);
+  font-size: 16px;
+  max-width: 520px;
+  margin-bottom: 64px;
+  line-height: 1.6;
+}
+
+.evalGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-bottom: 64px;
+}
+
+.evalCard {
+  background: var(--bg-mid);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  padding: 32px;
+  border-radius: 0 4px 4px 0;
+  transition: all 0.2s;
+}
+
+.evalCard:hover {
+  background: rgba(14, 139, 139, 0.06);
+  border-left-color: var(--text-muted);
+}
+
+.evalTitle {
+  font-family: 'DM Serif Display', serif;
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+
+.evalDesc {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin-bottom: 24px;
+  line-height: 1.5;
+}
+
+.metric {
+  margin-bottom: 20px;
+}
+
+.metric:last-child {
+  margin-bottom: 0;
+}
+
+.metricHeader {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.metricName {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.metricTarget {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.barTrack {
+  height: 4px;
+  background: rgba(196, 180, 154, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-light));
+  border-radius: 2px;
+  transition: width 1.2s ease;
+  animation: grow 1.2s ease forwards;
+}
+
+/* Risk section */
+.riskSection {
+  border-top: 1px solid var(--border);
+  padding-top: 48px;
+}
+
+.riskLabel {
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  color: var(--accent);
+  text-transform: uppercase;
+  margin-bottom: 24px;
+  font-weight: 600;
+}
+
+.riskTable {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.riskHeader {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  background: var(--bg-mid);
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.riskRow {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  padding: 20px 24px;
+  border-bottom: 1px solid rgba(196, 180, 154, 0.06);
+  transition: background 0.2s;
+}
+
+.riskRow:last-child {
+  border-bottom: none;
+}
+
+.riskRow:hover {
+  background: rgba(14, 139, 139, 0.05);
+}
+
+.riskRowAlt {
+  background: rgba(196, 180, 154, 0.02);
+}
+
+.riskName {
+  font-size: 14px;
+  color: #F87171;
+  font-weight: 500;
+}
+
+.riskMit {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes grow {
+  from { width: 0; }
+}
+
+@media (max-width: 768px) {
+  .section { padding: 60px 24px; }
+  .evalGrid { grid-template-columns: 1fr; }
+  .riskRow { grid-template-columns: 1fr; gap: 8px; }
+  .riskHeader { grid-template-columns: 1fr; gap: 8px; }
+}

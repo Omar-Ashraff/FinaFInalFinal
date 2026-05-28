@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.db
+backend/markestate.db
+
+# Node
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+
+# Screenshots / test artifacts
+frontend/*.png
+frontend/demo_*.png
+frontend/dark_*.png
+frontend/dash_*.png
+frontend/charts_*.png
+frontend/sim_*.png
+frontend/personas_*.png
+frontend/chat_*.png
+
+# OS
+.DS_Store
+Thumbs.db

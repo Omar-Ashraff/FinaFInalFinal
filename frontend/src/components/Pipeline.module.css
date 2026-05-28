@@ -1,0 +1,200 @@
+.wrapper { padding-top: 64px; }
+
+.section {
+  padding: 80px 60px;
+  max-width: 1100px;
+  margin: 0 auto;
+  animation: fadeUp 0.5s ease forwards;
+}
+
+.tag {
+  display: inline-block;
+  background: rgba(14, 139, 139, 0.2);
+  border: 1px solid rgba(14, 139, 139, 0.4);
+  color: #E8A0B0;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 2px;
+  font-weight: 500;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: clamp(48px, 6vw, 72px);
+  letter-spacing: 0.03em;
+  margin-bottom: 12px;
+}
+
+.accent { color: var(--accent); }
+
+.subtitle {
+  color: var(--text-muted);
+  font-size: 16px;
+  max-width: 520px;
+  margin-bottom: 64px;
+  line-height: 1.6;
+}
+
+.pipelineFlow {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-bottom: 64px;
+}
+
+.pipelineRow {
+  display: flex;
+  gap: 0;
+  align-items: stretch;
+}
+
+.layerCol {
+  width: 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 28px;
+  flex-shrink: 0;
+}
+
+.layerBadge {
+  width: 48px; height: 48px;
+  background: var(--accent);
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 20px;
+  letter-spacing: 0.05em;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.connector {
+  width: 2px;
+  flex: 1;
+  background: rgba(14, 139, 139, 0.3);
+  min-height: 40px;
+}
+
+.pipelineCard {
+  flex: 1;
+  background: var(--bg-mid);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  padding: 28px 24px;
+  border-radius: 0 4px 4px 0;
+  margin: 8px 0 8px 24px;
+  transition: all 0.25s;
+}
+
+.pipelineCard:hover {
+  background: rgba(14, 139, 139, 0.08);
+  border-left-color: var(--text-muted);
+}
+
+.cardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.cardLayer {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.cardTitle {
+  font-family: 'DM Serif Display', serif;
+  font-size: 22px;
+  margin-bottom: 10px;
+}
+
+.cardDesc {
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+  max-width: 560px;
+}
+
+.cardIcon {
+  font-size: 36px;
+  color: rgba(14, 139, 139, 0.4);
+  margin-left: 24px;
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+.techTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.techTag {
+  background: rgba(14, 139, 139, 0.12);
+  border: 1px solid rgba(14, 139, 139, 0.25);
+  color: #E8A0B0;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 2px;
+  letter-spacing: 0.05em;
+}
+
+/* Tech section */
+.techSection {
+  border-top: 1px solid var(--border);
+  padding-top: 48px;
+}
+
+.techLabel {
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  color: var(--accent);
+  text-transform: uppercase;
+  margin-bottom: 24px;
+  font-weight: 600;
+}
+
+.techGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+
+.techCard {
+  background: #EDEAE5;
+  border: 1px solid var(--border);
+  padding: 24px;
+  border-radius: 4px;
+}
+
+.techName {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--text-primary);
+}
+
+.techDetail {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 768px) {
+  .section { padding: 60px 24px; }
+  .techGrid { grid-template-columns: 1fr 1fr; }
+  .layerCol { width: 48px; }
+  .layerBadge { width: 36px; height: 36px; font-size: 16px; }
+}
