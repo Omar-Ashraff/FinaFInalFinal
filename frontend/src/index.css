@@ -34,6 +34,7 @@
 
 /* ── Dark mode ── */
 [data-theme="dark"] {
+  color-scheme: dark;
   --accent:          #10B8B8;
   --accent-light:    #14D4D4;
   --accent-dim:      rgba(16, 184, 184, 0.14);

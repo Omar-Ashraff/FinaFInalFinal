@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import styles from './Simulation.module.css'
+import { getPipelineHistory, getPipelineResult } from '../api'
 
 const PERSONAS = [
   { name: 'Luxury Buyers',       color: '#0E8B8B', channel: 'Instagram' },
@@ -7,6 +8,9 @@ const PERSONAS = [
   { name: 'Family Segments',     color: '#F59E0B', channel: 'WhatsApp'  },
   { name: 'Investors',           color: '#8B5CF6', channel: 'LinkedIn'  },
 ]
+
+const DEFAULT_AI_RATES       = [0.92, 0.78, 0.72]
+const DEFAULT_BASELINE_RATES = [0.70, 0.45, 0.35]
 
 const STAGES = ['Awareness', 'Consideration', 'Decision', 'Converted']
 const STAGE_X = [0.12, 0.37, 0.63, 0.88]
@@ -30,12 +34,8 @@ function makeAgent(id, personaIdx, useAI) {
   }
 }
 
-function advanceAgent(agent, dt, useAI) {
+function advanceAgent(agent, dt, convRates, speedMult) {
   if (agent.converted || agent.dropped) return agent
-  const convRates = useAI
-    ? [0.92, 0.78, 0.72]   // AI-optimized
-    : [0.70, 0.45, 0.35]   // baseline
-  const speedMult = useAI ? 1.4 : 1.0
 
   let { progress, stage } = agent
   progress += dt * agent.speed * speedMult * 0.6
@@ -70,12 +70,25 @@ export default function SimulationTab() {
   const stateRef    = useRef(null)
   const tRef        = useRef(0)
 
-  const [running,    setRunning]    = useState(false)
-  const [useAI,      setUseAI]      = useState(true)
-  const [agentCount, setAgentCount] = useState(60)
-  const [speed,      setSpeed]      = useState(1)
-  const [stats,      setStats]      = useState({ converted: 0, dropped: 0, inFunnel: 0, byPersona: [] })
-  const [ticks,      setTicks]      = useState(0)
+  const [running,       setRunning]       = useState(false)
+  const [useAI,         setUseAI]         = useState(true)
+  const [agentCount,    setAgentCount]    = useState(60)
+  const [speed,         setSpeed]         = useState(1)
+  const [stats,         setStats]         = useState({ converted: 0, dropped: 0, inFunnel: 0, byPersona: [] })
+  const [ticks,         setTicks]         = useState(0)
+  const [aiRates,       setAiRates]       = useState(DEFAULT_AI_RATES)
+  const [baselineRates, setBaselineRates] = useState(DEFAULT_BASELINE_RATES)
+  const [history,       setHistory]       = useState([])
+  const [selectedRunId, setSelectedRunId] = useState('')
+  const [runMeta,       setRunMeta]       = useState(null)
+  const [applyingRun,   setApplyingRun]   = useState(false)
+
+  const initAgentsRef = useRef(null)
+  const drawRef       = useRef(null)
+
+  useEffect(() => {
+    getPipelineHistory().then(setHistory).catch(() => {})
+  }, [])
 
   const initAgents = useCallback((count, ai) => {
     const agents = []
@@ -152,9 +165,67 @@ export default function SimulationTab() {
     ctx.restore()
   }, [])
 
+  // Keep refs current so async callbacks can safely call these
+  initAgentsRef.current = initAgents
+  drawRef.current       = draw
+
+  const applyRunRates = async () => {
+    if (!selectedRunId) return
+    setApplyingRun(true)
+    try {
+      const result = await getPipelineResult(selectedRunId)
+      const an     = result.analytics        || {}
+      const base   = an.baseline_scenario    || {}
+      const opt    = an.optimized_scenario   || {}
+      const km     = an.key_metrics          || {}
+
+      const computeRates = (s) => {
+        const leads = s.leads || 1
+        const sv    = s.site_visits  || 0
+        const res   = s.reservations || 0
+        const sales = s.sales        || 0
+        return [
+          Math.min(0.99, Math.max(0.01, sv    / leads)),
+          Math.min(0.99, Math.max(0.01, res   / (sv  || 1))),
+          Math.min(0.99, Math.max(0.01, sales / (res || 1))),
+        ]
+      }
+
+      setBaselineRates(base.leads ? computeRates(base) : DEFAULT_BASELINE_RATES)
+      setAiRates(opt.leads ? computeRates(opt) : DEFAULT_AI_RATES)
+
+      const run = history.find(h => h.job_id === selectedRunId)
+      setRunMeta({
+        name:    run?.name || run?.filename || 'Selected Run',
+        roi:     km.projected_roi,
+        leads_b: base.leads,
+        leads_o: opt.leads,
+      })
+
+      setRunning(false)
+      setTimeout(() => {
+        initAgentsRef.current?.(agentCount, useAI)
+        setTimeout(() => drawRef.current?.(), 50)
+      }, 50)
+    } catch (e) {
+      alert('Could not load run data: ' + e.message)
+    } finally {
+      setApplyingRun(false)
+    }
+  }
+
+  const clearRunRates = () => {
+    setAiRates(DEFAULT_AI_RATES)
+    setBaselineRates(DEFAULT_BASELINE_RATES)
+    setRunMeta(null)
+    setSelectedRunId('')
+  }
+
   const tick = useCallback((dt) => {
     if (!stateRef.current) return
-    const agents = stateRef.current.agents.map(a => advanceAgent(a, dt, useAI))
+    const currentRates = useAI ? aiRates : baselineRates
+    const speedMult    = useAI ? 1.4 : 1.0
+    const agents = stateRef.current.agents.map(a => advanceAgent(a, dt, currentRates, speedMult))
     const t = stateRef.current.t + dt
     stateRef.current = { agents, t }
 
@@ -168,7 +239,7 @@ export default function SimulationTab() {
     setStats({ converted, dropped, inFunnel, byPersona })
     setTicks(t => t + 1)
     draw()
-  }, [useAI, draw])
+  }, [useAI, aiRates, baselineRates, draw])
 
   useEffect(() => {
     if (!running) { cancelAnimationFrame(rafRef.current); return }
@@ -275,22 +346,89 @@ export default function SimulationTab() {
             </div>
 
             <div className={styles.group}>
-              <div className={styles.groupTitle}>Conversion Rates</div>
+              <div className={styles.groupTitle}>
+                Conversion Rates
+                {runMeta && <span style={{ fontSize: 9, fontWeight: 400, color: 'var(--accent)', marginLeft: 6 }}>from run</span>}
+              </div>
               <div style={{ display: 'grid', gap: 6 }}>
                 {[
-                  { stage: 'Awareness → Consideration', ai: '92%', base: '70%' },
-                  { stage: 'Consideration → Decision',  ai: '78%', base: '45%' },
-                  { stage: 'Decision → Converted',      ai: '72%', base: '35%' },
+                  { stage: 'Awareness → Consideration', ai: aiRates[0], base: baselineRates[0] },
+                  { stage: 'Consideration → Decision',   ai: aiRates[1], base: baselineRates[1] },
+                  { stage: 'Decision → Converted',       ai: aiRates[2], base: baselineRates[2] },
                 ].map(r => (
                   <div key={r.stage} style={{ fontSize: 10 }}>
                     <div style={{ color: 'var(--text-muted)', marginBottom: 2 }}>{r.stage}</div>
                     <div style={{ display: 'flex', gap: 8 }}>
-                      <span style={{ color: '#0E8B8B', fontWeight: 700 }}>AI: {r.ai}</span>
-                      <span style={{ color: 'var(--text-muted)' }}>Base: {r.base}</span>
+                      <span style={{ color: '#0E8B8B', fontWeight: 700 }}>AI: {Math.round(r.ai * 100)}%</span>
+                      <span style={{ color: 'var(--text-muted)' }}>Base: {Math.round(r.base * 100)}%</span>
                     </div>
                   </div>
                 ))}
               </div>
+            </div>
+
+            {/* Load from pipeline run */}
+            <div className={styles.group}>
+              <div className={styles.groupTitle}>Data Source</div>
+              {history.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <select
+                    value={selectedRunId}
+                    onChange={e => setSelectedRunId(e.target.value)}
+                    style={{
+                      background: 'var(--bg)', border: '1px solid var(--border)',
+                      color: 'var(--text-primary)', fontSize: 11, borderRadius: 3,
+                      padding: '5px 8px', fontFamily: 'inherit', width: '100%',
+                    }}
+                  >
+                    <option value="">— Use default rates —</option>
+                    {history.map(h => (
+                      <option key={h.job_id} value={h.job_id}>
+                        {h.name || h.filename || h.job_id.slice(0, 8)} ({h.weeks}w)
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      onClick={applyRunRates}
+                      disabled={!selectedRunId || applyingRun}
+                      style={{
+                        flex: 1, background: selectedRunId ? 'var(--accent)' : 'var(--bg-mid)',
+                        color: selectedRunId ? '#fff' : 'var(--text-muted)',
+                        border: 'none', borderRadius: 3, fontSize: 10,
+                        padding: '6px 8px', cursor: selectedRunId ? 'pointer' : 'default',
+                        fontFamily: 'inherit', letterSpacing: '0.05em',
+                        opacity: applyingRun ? 0.6 : 1,
+                      }}
+                    >
+                      {applyingRun ? 'Loading...' : 'Apply Run Data'}
+                    </button>
+                    {runMeta && (
+                      <button
+                        onClick={clearRunRates}
+                        style={{
+                          background: 'none', border: '1px solid var(--border)', borderRadius: 3,
+                          color: 'var(--text-muted)', fontSize: 10, padding: '6px 8px',
+                          cursor: 'pointer', fontFamily: 'inherit',
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  {runMeta && (
+                    <div style={{ fontSize: 9, color: 'var(--text-muted)', lineHeight: 1.5, padding: '4px 0' }}>
+                      <strong style={{ color: 'var(--text-secondary)' }}>{runMeta.name}</strong><br />
+                      {runMeta.roi && <span>ROI: <strong style={{ color: 'var(--accent)' }}>{runMeta.roi}</strong> &nbsp;</span>}
+                      {runMeta.leads_b && runMeta.leads_o && <span>Leads: {runMeta.leads_b} → <strong style={{ color: '#0E8B8B' }}>{runMeta.leads_o}</strong></span>}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  No runs yet. Complete a pipeline run to use real conversion data here.
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: 8 }}>

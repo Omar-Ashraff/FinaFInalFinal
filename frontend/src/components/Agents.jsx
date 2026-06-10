@@ -321,8 +321,8 @@ export default function Agents({ agentConfig, setAgentConfig, defaultConfig, set
             <div style={{ flex: 1 }} />
             <button className={styles.configResetBtn} onClick={resetAll}>Reset Defaults</button>
             {setActiveNav && (
-              <button className={styles.configRunBtn} onClick={() => setActiveNav('Demo')}>
-                Go to Demo →
+              <button className={styles.configRunBtn} onClick={() => setActiveNav('Run Pipeline')}>
+                Go to Run Pipeline →
               </button>
             )}
           </div>

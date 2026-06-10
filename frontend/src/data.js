@@ -122,7 +122,7 @@ export const pipeline = [
   },
 ];
 
-export const navItems = ["Overview", "Pipeline", "Agents", "Simulation", "Demo", "Metrics"];
+export const navItems = ["Overview", "Pipeline", "Agents", "Simulation", "Run Pipeline", "Run History", "Tools", "Metrics"];
 
 export const teamMembers = ["Mohamed El-Sayed", "Salma Tawfik", "Youssef Aboelezz", "Omar Ashraf"];
 

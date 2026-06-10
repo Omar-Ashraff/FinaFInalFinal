@@ -6,6 +6,8 @@ import Agents from './components/Agents'
 import Demo from './components/Demo'
 import Metrics from './components/Metrics'
 import SimulationTab from './components/SimulationTab'
+import RunHistory from './components/RunHistory'
+import Tools from './components/Tools'
 
 export default function App() {
   const [activeNav, setActiveNav] = useState('Overview')
@@ -33,6 +35,7 @@ export default function App() {
   const [demoResult, setDemoResult]           = useState(null)
   const [demoError, setDemoError]             = useState(null)
   const [demoWeeks, setDemoWeeks]             = useState(8)
+  const [demoRunName, setDemoRunName]         = useState('')
   const [demoInspected, setDemoInspected]     = useState(null)
   const [demoBackend, setDemoBackend]         = useState(null)
   const demoPollRef = useRef(null)
@@ -63,18 +66,21 @@ export default function App() {
     weeks: demoWeeks, setWeeks: setDemoWeeks,
     inspectedStep: demoInspected, setInspectedStep: setDemoInspected,
     backendStatus: demoBackend, setBackendStatus: setDemoBackend,
+    runName: demoRunName, setRunName: setDemoRunName,
     pollRef: demoPollRef,
   }
 
   const renderPage = () => {
     switch (activeNav) {
-      case 'Overview': return <Overview setActiveNav={setActiveNav} />
-      case 'Pipeline': return <Pipeline />
-      case 'Agents':   return <Agents agentConfig={agentConfig} setAgentConfig={setAgentConfig} defaultConfig={DEFAULT_AGENT_CONFIG} setActiveNav={setActiveNav} />
-      case 'Demo':     return <Demo {...demoProps} agentConfig={agentConfig} setAgentConfig={setAgentConfig} baselineResult={baselineResult} setBaselineResult={setBaselineResult} baselineLabel={baselineLabel} setBaselineLabel={setBaselineLabel} />
-      case 'Simulation': return <SimulationTab />
-      case 'Metrics':  return <Metrics />
-      default:         return <Overview setActiveNav={setActiveNav} />
+      case 'Overview':     return <Overview setActiveNav={setActiveNav} />
+      case 'Pipeline':     return <Pipeline />
+      case 'Agents':       return <Agents agentConfig={agentConfig} setAgentConfig={setAgentConfig} defaultConfig={DEFAULT_AGENT_CONFIG} setActiveNav={setActiveNav} />
+      case 'Run Pipeline': return <Demo {...demoProps} agentConfig={agentConfig} setAgentConfig={setAgentConfig} baselineResult={baselineResult} setBaselineResult={setBaselineResult} baselineLabel={baselineLabel} setBaselineLabel={setBaselineLabel} />
+      case 'Simulation':   return <SimulationTab />
+      case 'Run History':  return <RunHistory setActiveNav={setActiveNav} setResult={setDemoResult} setJobId={setDemoJobId} setStatus={setDemoStatus} setCurrentStepIdx={setDemoStepIdx} setStepMessages={setDemoStepMsgs} />
+      case 'Tools':        return <Tools />
+      case 'Metrics':      return <Metrics />
+      default:             return <Overview setActiveNav={setActiveNav} />
     }
   }
 

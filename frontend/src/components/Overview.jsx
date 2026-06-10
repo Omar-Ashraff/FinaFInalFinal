@@ -51,7 +51,7 @@ export default function Overview({ setActiveNav }) {
           </p>
 
           <div className={styles.heroCtas}>
-            <button className={styles.btnPrimary} onClick={() => setActiveNav('Demo')}>
+            <button className={styles.btnPrimary} onClick={() => setActiveNav('Run Pipeline')}>
               Run Demo Pipeline
             </button>
             <button className={styles.btnSecondary} onClick={() => setActiveNav('Agents')}>
