@@ -12,6 +12,9 @@ import io
 from datetime import datetime
 from typing import Any, Optional
 
+from dotenv import load_dotenv
+load_dotenv()  # must run before auth_utils reads JWT_SECRET
+
 MAX_UPLOAD_BYTES   = int(os.getenv("MAX_UPLOAD_MB", "20")) * 1024 * 1024
 ALLOWED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 
@@ -22,7 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from rate_limit import check_limit, get_rate_stats
 
-from orchestrator import Orchestrator
+from orchestrator import Orchestrator, STEPS
 from agents import (
     IngestionAgent, ClusteringAgent, PersonaAgent,
     StrategyAgent, ResearchAgent, CampaignAgent,
@@ -125,11 +128,6 @@ app.include_router(performance_router.router)
 
 # ── In-memory job store ────────────────────────────────────────────────────────
 jobs: dict[str, dict[str, Any]] = {}
-
-STEPS = [
-    "ingestion", "clustering", "persona", "strategy",
-    "research", "campaign", "content", "analytics", "report",
-]
 
 
 # ── Health ─────────────────────────────────────────────────────────────────────
@@ -318,15 +316,43 @@ def pipeline_status(job_id: str, db: Session = Depends(get_db)):
     }
 
 
+def _can_view_job(user: Optional[User], db_job: Optional[PipelineJob], db: Session) -> bool:
+    """Mirror the scoping rules of /pipeline/history for single-job access."""
+    if db_job is None:
+        return True  # legacy in-memory job with no DB record — nothing to scope by
+    if not db_job.user_id and not db_job.company_id:
+        return True  # anonymous run
+    if not user:
+        return False
+    if user.role in (Role.MAIN_ADMIN, Role.ADMIN) or db_job.user_id == user.id:
+        return True
+    if user.role == Role.COMPANY_REP:
+        return db_job.company_id == user.company_id
+    if user.role == Role.MODERATOR:
+        return db.query(ModeratorCompany).filter(
+            ModeratorCompany.moderator_id == user.id,
+            ModeratorCompany.company_id == db_job.company_id,
+        ).first() is not None
+    # company_user: only runs shared with the company
+    return db_job.company_id == user.company_id and db_job.visibility == "company"
+
+
 @app.get("/pipeline/result/{job_id}")
-def pipeline_result(job_id: str, db: Session = Depends(get_db)):
+def pipeline_result(
+    job_id: str,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+    if not _can_view_job(current_user, db_job, db):
+        raise HTTPException(status_code=403, detail="You don't have access to this run")
+
     if job_id in jobs:
         j = jobs[job_id]
         if j["status"] != "completed":
             raise HTTPException(status_code=400, detail=f"Job not complete: {j['status']}")
         return j["result"]
 
-    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
     if not db_job:
         raise HTTPException(status_code=404, detail="Job not found")
     if db_job.status != "completed":
@@ -391,7 +417,15 @@ def set_visibility(
 
 
 @app.get("/pipeline/report/{job_id}")
-def pipeline_report(job_id: str, db: Session = Depends(get_db)):
+def pipeline_report(
+    job_id: str,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+    if not _can_view_job(current_user, db_job, db):
+        raise HTTPException(status_code=403, detail="You don't have access to this run")
+
     result = None
     if job_id in jobs:
         j = jobs[job_id]
@@ -399,7 +433,6 @@ def pipeline_report(job_id: str, db: Session = Depends(get_db)):
             raise HTTPException(status_code=400, detail="Job not complete yet")
         result = j.get("result")
     else:
-        db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
         if not db_job:
             raise HTTPException(status_code=404, detail="Job not found")
         if db_job.status != "completed":
@@ -469,26 +502,34 @@ async def ws_pipeline(websocket: WebSocket, job_id: str):
 # ── Individual agent endpoints ─────────────────────────────────────────────────
 
 @app.post("/agents/ingest")
-async def agent_ingest(file: UploadFile = File(...)):
+async def agent_ingest(request: Request, file: UploadFile = File(...),
+                       current_user: Optional[User] = Depends(get_current_user_optional)):
+    check_limit("pipeline", request, current_user.id if current_user else None)
     units = IngestionAgent().run(await file.read(), file.filename)
     return {"units": units, "row_count": len(units)}
 
 class ClusterRequest(BaseModel):
     units: list
 @app.post("/agents/cluster")
-def agent_cluster(body: ClusterRequest):
+def agent_cluster(request: Request, body: ClusterRequest,
+                  current_user: Optional[User] = Depends(get_current_user_optional)):
+    check_limit("pipeline", request, current_user.id if current_user else None)
     return {"clusters": ClusteringAgent().run(body.units)}
 
 class PersonaRequest(BaseModel):
     clusters: list
 @app.post("/agents/persona")
-def agent_persona(body: PersonaRequest):
+def agent_persona(request: Request, body: PersonaRequest,
+                  current_user: Optional[User] = Depends(get_current_user_optional)):
+    check_limit("pipeline", request, current_user.id if current_user else None)
     return {"personas": PersonaAgent().run(body.clusters)}
 
 class StrategyRequest(BaseModel):
     personas: list
 @app.post("/agents/strategy")
-def agent_strategy(body: StrategyRequest):
+def agent_strategy(request: Request, body: StrategyRequest,
+                   current_user: Optional[User] = Depends(get_current_user_optional)):
+    check_limit("pipeline", request, current_user.id if current_user else None)
     return {"strategies": StrategyAgent().run(body.personas)}
 
 class CampaignRequest(BaseModel):
@@ -496,7 +537,9 @@ class CampaignRequest(BaseModel):
     units: list
     weeks: int = 8
 @app.post("/agents/campaign")
-def agent_campaign(body: CampaignRequest):
+def agent_campaign(request: Request, body: CampaignRequest,
+                   current_user: Optional[User] = Depends(get_current_user_optional)):
+    check_limit("pipeline", request, current_user.id if current_user else None)
     return CampaignAgent().run(body.strategies, body.units, body.weeks)
 
 

@@ -3,6 +3,7 @@ import styles from './Demo.module.css'
 import { runPipeline, getPipelineResult, getPipelineHistory, checkHealth, downloadReport } from '../api'
 import { SAMPLE_RESULT, exportToCSV } from '../sampleData'
 import ChatPanel from './ChatPanel'
+import { useToast } from './Toast'
 
 const WS_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/^http/, 'ws')
 
@@ -41,6 +42,7 @@ export default function Demo({
   baselineLabel = '',
   setBaselineLabel = () => {},
 }) {
+  const toast = useToast()
   const [downloading,  setDownloading]  = React.useState(false)
   const [history,      setHistory]      = useState([])
   const [historyOpen,  setHistoryOpen]  = useState(false)
@@ -164,7 +166,7 @@ export default function Demo({
         <div className={styles.tag}>Live Pipeline</div>
         <h2 className={styles.title}>RUN THE <span className={styles.accent}>PIPELINE</span></h2>
         <p className={styles.subtitle}>
-          Upload your real estate CSV and watch all 5 agents process it:
+          Upload your real estate CSV and watch all {STEPS.length} agents process it:
           from raw data to buyer personas, market research, and a full campaign plan.
         </p>
 
@@ -268,7 +270,7 @@ export default function Demo({
                 onClick={async () => {
                   setDownloading(true)
                   try { await downloadReport(jobId) }
-                  catch(e) { alert('PDF download failed: ' + e.message) }
+                  catch(e) { toast.error('PDF download failed: ' + e.message) }
                   finally { setDownloading(false) }
                 }}
                 disabled={downloading}
@@ -404,7 +406,7 @@ export default function Demo({
                           setCurrentStepIdx(STEPS.length - 1)
                           setHistoryOpen(false)
                         } catch (e) {
-                          alert('Could not restore: ' + e.message)
+                          toast.error('Could not restore this run: ' + e.message)
                         }
                       }}
                     >

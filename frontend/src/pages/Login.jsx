@@ -86,17 +86,23 @@ export default function Login() {
         </form>
 
         <div className={styles.hint}>
-          <div className={styles.hintTitle}>Demo accounts</div>
+          <div className={styles.hintTitle}>Demo accounts — click to fill</div>
           {[
             ['admin@markestate.com', 'Admin123!', 'Main Admin'],
             ['mod@markestate.com',   'Demo123!',  'Moderator'],
             ['rep@misrprop.com',     'Demo123!',  'Company Rep'],
             ['user@misrprop.com',    'Demo123!',  'Company User'],
           ].map(([em, pw, role]) => (
-            <div key={em} className={styles.hintRow}>
+            <button
+              key={em}
+              type="button"
+              className={styles.hintRow}
+              onClick={() => { setEmail(em); setPassword(pw); setError('') }}
+              title={`Sign in as ${role}`}
+            >
               <span>{em} / {pw}</span>
               <span className={styles.hintRole}>{role}</span>
-            </div>
+            </button>
           ))}
         </div>
       </div>

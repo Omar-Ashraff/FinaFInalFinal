@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { logoutUser } from '../api'
 import styles from './Navbar.module.css'
 import { navItems } from '../data'
 
@@ -13,7 +14,11 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
     document.documentElement.setAttribute('data-theme', next ? 'dark' : 'light')
   }
 
-  const doLogout = () => { logout(); navigate('/login') }
+  const doLogout = () => {
+    logoutUser().catch(() => {})  // invalidate the JWT server-side; ignore failures
+    logout()
+    navigate('/login')
+  }
 
   return (
     <nav className={styles.nav}>

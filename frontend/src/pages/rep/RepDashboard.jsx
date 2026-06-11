@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { useDarkMode } from '../../auth/useDarkMode'
 import { repCompany, repUsers, repInviteUser, repToggleUser, repRemoveUser } from '../../api'
+import { useToast, ConfirmButton } from '../../components/Toast'
 import styles from './RepDashboard.module.css'
 
 function InviteModal({ onClose, onSave }) {
@@ -54,6 +55,7 @@ function InviteModal({ onClose, onSave }) {
 
 export default function RepDashboard() {
   const { user, logout } = useAuth()
+  const toast            = useToast()
   const navigate         = useNavigate()
   const { dark, toggle: toggleDark } = useDarkMode()
 
@@ -72,14 +74,22 @@ export default function RepDashboard() {
   const doLogout = () => { logout(); navigate('/login') }
 
   const handleToggle = async (id) => {
-    const updated = await repToggleUser(id)
-    setUsers(us => us.map(u => u.id === id ? { ...u, is_active: updated.is_active } : u))
+    try {
+      const updated = await repToggleUser(id)
+      setUsers(us => us.map(u => u.id === id ? { ...u, is_active: updated.is_active } : u))
+    } catch (e) {
+      toast.error('Could not update member: ' + e.message)
+    }
   }
 
   const handleRemove = async (id, name) => {
-    if (!confirm(`Remove ${name} from the team?`)) return
-    await repRemoveUser(id)
-    setUsers(us => us.filter(u => u.id !== id))
+    try {
+      await repRemoveUser(id)
+      setUsers(us => us.filter(u => u.id !== id))
+      toast.success(`${name} removed from the team`)
+    } catch (e) {
+      toast.error('Could not remove member: ' + e.message)
+    }
   }
 
   const ROLE_LABEL = { company_rep: 'Rep', company_user: 'User' }
@@ -202,9 +212,10 @@ export default function RepDashboard() {
                                 <button className={styles.toggleBtn} onClick={() => handleToggle(u.id)}>
                                   {u.is_active ? 'Deactivate' : 'Activate'}
                                 </button>
-                                <button className={styles.removeBtn} onClick={() => handleRemove(u.id, u.name)}>
+                                <ConfirmButton className={styles.removeBtn} confirmLabel="Confirm?"
+                                  title={`Remove ${u.name}`} onConfirm={() => handleRemove(u.id, u.name)}>
                                   Remove
-                                </button>
+                                </ConfirmButton>
                               </>
                             )}
                             {u.id === user?.id && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>You</span>}

@@ -5,12 +5,24 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+// Token expired or revoked — clear the session and send the user back to login.
+function handleSessionExpired() {
+  localStorage.removeItem('mk_token')
+  localStorage.removeItem('mk_user')
+  if (window.location.pathname !== '/login') {
+    window.location.assign('/login')
+  }
+}
+
 async function request(path, options = {}) {
   const res = await fetch(`${BASE_URL}${path}`, {
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options.headers || {}) },
     ...options,
   })
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/login') && localStorage.getItem('mk_token')) {
+      handleSessionExpired()
+    }
     const error = await res.json().catch(() => ({ detail: res.statusText }))
     throw new Error(error.detail || `Request failed: ${res.status}`)
   }
@@ -30,8 +42,11 @@ export const runPipeline = (file, weeks = 8, config = {}, name = '') => {
     method: 'POST',
     headers: authHeaders(),
     body: form,
-  }).then(r => {
-    if (!r.ok) throw new Error(`Pipeline start failed: ${r.status}`)
+  }).then(async r => {
+    if (!r.ok) {
+      const error = await r.json().catch(() => ({}))
+      throw new Error(error.detail || `Pipeline start failed: ${r.status}`)
+    }
     return r.json()
   })
 }
@@ -100,6 +115,8 @@ export const loginUser = (email, password) =>
   request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
 
 export const getMe = () => request('/auth/me')
+
+export const logoutUser = () => request('/auth/logout', { method: 'POST' })
 
 // ── Admin ──────────────────────────────────────────────────────────────────────
 

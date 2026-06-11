@@ -9,6 +9,7 @@ import {
   getPipelineResult,
 } from '../api'
 import { useAuth } from '../auth/AuthContext'
+import { useToast, ConfirmButton } from './Toast'
 
 const STATUS_CYCLE = ['available', 'reserved', 'sold']
 
@@ -100,6 +101,7 @@ const tdStyle = {
 
 export default function UnitManager() {
   const { user } = useAuth()
+  const toast = useToast()
   const canEdit = user?.role !== 'company_user'
 
   const [units, setUnits] = useState([])
@@ -226,12 +228,12 @@ export default function UnitManager() {
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this unit?')) return
     try {
       await deleteUnit(id)
       setUnits((prev) => prev.filter((u) => u.id !== id))
+      toast.success('Unit deleted')
     } catch (e) {
-      alert('Delete failed: ' + e.message)
+      toast.error('Delete failed: ' + e.message)
     }
   }
 
@@ -245,7 +247,7 @@ export default function UnitManager() {
         prev.map((u) => (u.id === unit.id ? { ...u, status: next } : u))
       )
     } catch (e) {
-      alert('Update failed: ' + e.message)
+      toast.error('Update failed: ' + e.message)
     }
   }
 
@@ -557,8 +559,10 @@ export default function UnitManager() {
                           </button>
                         )}
                         {canEdit && (
-                          <button
-                            onClick={() => handleDelete(unit.id)}
+                          <ConfirmButton
+                            onConfirm={() => handleDelete(unit.id)}
+                            confirmLabel="Delete?"
+                            title="Delete unit"
                             style={{
                               background: 'rgba(229,62,62,0.06)',
                               border: '1px solid rgba(229,62,62,0.2)',
@@ -571,7 +575,7 @@ export default function UnitManager() {
                             }}
                           >
                             ✕
-                          </button>
+                          </ConfirmButton>
                         )}
                       </div>
                     </td>

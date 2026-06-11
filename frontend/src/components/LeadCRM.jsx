@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getLeads, createLead, updateLead, deleteLead } from '../api'
 import { useAuth } from '../auth/AuthContext'
+import { useToast, ConfirmButton } from './Toast'
 
 const STAGES = [
   { key: 'awareness',  label: 'Awareness',  color: '#3B82F6' },
@@ -68,6 +69,7 @@ const labelStyle = {
 
 export default function LeadCRM() {
   const { user } = useAuth()
+  const toast = useToast()
   const [leads, setLeads] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -156,12 +158,12 @@ export default function LeadCRM() {
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this lead?')) return
     try {
       await deleteLead(id)
       setLeads((prev) => prev.filter((l) => l.id !== id))
+      toast.success('Lead deleted')
     } catch (e) {
-      alert('Delete failed: ' + e.message)
+      toast.error('Delete failed: ' + e.message)
     }
   }
 
@@ -176,7 +178,7 @@ export default function LeadCRM() {
         prev.map((l) => (l.id === lead.id ? { ...l, stage: newStage } : l))
       )
     } catch (e) {
-      alert('Update failed: ' + e.message)
+      toast.error('Update failed: ' + e.message)
     }
   }
 
@@ -443,12 +445,14 @@ export default function LeadCRM() {
                         >
                           ✎
                         </button>
-                        <button
-                          onClick={() => handleDelete(lead.id)}
+                        <ConfirmButton
+                          onConfirm={() => handleDelete(lead.id)}
+                          confirmLabel="Delete?"
+                          title="Delete lead"
                           style={{ ...smallBtn, color: '#e53e3e' }}
                         >
                           ✕
-                        </button>
+                        </ConfirmButton>
                       </div>
                     </div>
                   )

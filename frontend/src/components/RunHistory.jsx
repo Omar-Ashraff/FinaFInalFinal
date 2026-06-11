@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react'
 import { getPipelineHistory, getPipelineResult, setPipelineVisibility } from '../api'
 import { useAuth } from '../auth/AuthContext'
+import { useToast } from './Toast'
 
 const STEPS_COUNT = 11
 const CAN_SHARE = ['main_admin', 'admin', 'company_rep']
 
 export default function RunHistory({ setActiveNav, setResult, setJobId, setStatus, setCurrentStepIdx, setStepMessages }) {
   const { user } = useAuth()
+  const toast = useToast()
   const canShare = user && CAN_SHARE.includes(user.role)
 
   const [history,       setHistory]       = useState([])
@@ -31,7 +33,7 @@ export default function RunHistory({ setActiveNav, setResult, setJobId, setStatu
       await setPipelineVisibility(run.job_id, next)
       setHistory(prev => prev.map(h => h.job_id === run.job_id ? { ...h, visibility: next } : h))
     } catch (e) {
-      alert('Could not update visibility: ' + e.message)
+      toast.error('Could not update visibility: ' + e.message)
     } finally {
       setTogglingId(null)
     }
@@ -46,7 +48,7 @@ export default function RunHistory({ setActiveNav, setResult, setJobId, setStatu
       setLoadedResults(prev => ({ ...prev, [jobId]: res }))
       setExpanded(jobId)
     } catch (e) {
-      alert('Could not load result: ' + e.message)
+      toast.error('Could not load result: ' + e.message)
     } finally {
       setLoadingId(null)
     }
@@ -63,7 +65,7 @@ export default function RunHistory({ setActiveNav, setResult, setJobId, setStatu
       setStepMessages({})
       setActiveNav('Run Pipeline')
     } catch (e) {
-      alert('Could not open run: ' + e.message)
+      toast.error('Could not open run: ' + e.message)
     } finally {
       setRestoring(null)
     }

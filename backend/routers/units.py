@@ -73,6 +73,8 @@ def bulk_create_units(body: BulkUnitCreate, current_user: User = Depends(get_cur
         raise HTTPException(403, "No company associated")
     created = []
     for u in body.units:
+        if u.status not in STATUSES:
+            raise HTTPException(400, f"Invalid status '{u.status}' on unit '{u.name}'")
         unit = PropertyUnit(company_id=current_user.company_id, **u.model_dump())
         db.add(unit)
         created.append(unit)

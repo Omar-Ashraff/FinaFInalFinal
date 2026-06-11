@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import styles from './Simulation.module.css'
 import { getPipelineHistory, getPipelineResult } from '../api'
+import { useToast } from './Toast'
 
 const PERSONAS = [
   { name: 'Luxury Buyers',       color: '#0E8B8B', channel: 'Instagram' },
@@ -65,6 +66,7 @@ function agentY(agent, t) {
 }
 
 export default function SimulationTab() {
+  const toast = useToast()
   const canvasRef   = useRef(null)
   const rafRef      = useRef(null)
   const stateRef    = useRef(null)
@@ -208,7 +210,7 @@ export default function SimulationTab() {
         setTimeout(() => drawRef.current?.(), 50)
       }, 50)
     } catch (e) {
-      alert('Could not load run data: ' + e.message)
+      toast.error('Could not load run data: ' + e.message)
     } finally {
       setApplyingRun(false)
     }

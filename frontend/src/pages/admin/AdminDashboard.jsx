@@ -4,6 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { useDarkMode } from '../../auth/useDarkMode'
 import { adminStats, adminUsers, adminCreateUser, adminUpdateUser, adminDeleteUser,
          adminCompanies, adminCreateCompany, adminAssignModerator, adminRemoveAssignment, adminAPIUsage, adminHealth } from '../../api'
+import { useToast, ConfirmButton } from '../../components/Toast'
 import styles from './AdminDashboard.module.css'
 
 const ROLE_BADGE = {
@@ -197,6 +198,7 @@ function AssignModal({ companies, moderators, onClose, onSave }) {
 // ── Main Dashboard ─────────────────────────────────────────────────────────────
 export default function AdminDashboard() {
   const { user, logout } = useAuth()
+  const toast            = useToast()
   const navigate         = useNavigate()
   const { dark, toggle: toggleDark } = useDarkMode()
   const [tab, setTab]    = useState('overview')
@@ -392,12 +394,18 @@ export default function AdminDashboard() {
                               <button className={`${styles.btn} ${styles.btnOutline} ${styles.btnSmall}`}
                                 onClick={() => { setEditingUser(u); setShowUserModal(true) }}>Edit</button>
                               {u.role !== 'main_admin' && (
-                                <button className={`${styles.btn} ${styles.btnDanger} ${styles.btnSmall}`}
-                                  onClick={async () => {
-                                    if (!confirm(`Delete ${u.name}?`)) return
-                                    await adminDeleteUser(u.id)
-                                    load('users')
-                                  }}>Delete</button>
+                                <ConfirmButton className={`${styles.btn} ${styles.btnDanger} ${styles.btnSmall}`}
+                                  confirmLabel="Confirm?"
+                                  title={`Delete ${u.name}`}
+                                  onConfirm={async () => {
+                                    try {
+                                      await adminDeleteUser(u.id)
+                                      toast.success(`${u.name} deleted`)
+                                      load('users')
+                                    } catch (e) {
+                                      toast.error('Delete failed: ' + e.message)
+                                    }
+                                  }}>Delete</ConfirmButton>
                               )}
                             </div>
                           </td>

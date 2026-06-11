@@ -136,9 +136,24 @@
 .hintRow {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
   font-size: 11px;
+  font-family: inherit;
   color: var(--text-muted);
-  padding: 2px 0;
+  padding: 4px 6px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s, color 0.15s;
+}
+
+.hintRow:hover {
+  background: var(--accent-dim);
+  color: var(--text-primary);
 }
 
 .hintRole {
