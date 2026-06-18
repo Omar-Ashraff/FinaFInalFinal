@@ -24,6 +24,12 @@ class ResetPasswordRequest(BaseModel):
     new_password: str
 
 
+class UpdateMeRequest(BaseModel):
+    name: Optional[str] = None
+    current_password: Optional[str] = None
+    new_password: Optional[str] = None
+
+
 def _user_out(user: User) -> dict:
     return {
         "id": user.id,
@@ -56,6 +62,42 @@ def login(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
 @router.get("/me")
 def me(current_user: User = Depends(get_current_user)):
     return _user_out(current_user)
+
+
+@router.patch("/me")
+def update_me(
+    body: UpdateMeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Self-service: update own display name and/or change password.
+    A password change requires the current password and re-issues a fresh
+    token (other sessions are invalidated via token_version)."""
+    new_token = None
+
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Name cannot be empty")
+        current_user.name = name
+
+    if body.new_password is not None:
+        if not body.current_password or not verify_password(body.current_password, current_user.password_hash):
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
+        if len(body.new_password) < 8:
+            raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+        current_user.password_hash = hash_password(body.new_password)
+        current_user.token_version = (current_user.token_version or 0) + 1  # kill other sessions
+        new_token = create_access_token({
+            "sub": str(current_user.id), "role": current_user.role,
+            "tv": current_user.token_version,
+        })
+
+    db.commit()
+    resp = {"message": "Account updated", "user": _user_out(current_user)}
+    if new_token:
+        resp["access_token"] = new_token   # keep THIS session alive after pw change
+    return resp
 
 
 @router.post("/logout")

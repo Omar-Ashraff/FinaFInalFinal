@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { useDarkMode } from '../../auth/useDarkMode'
 import { adminStats, adminUsers, adminCreateUser, adminUpdateUser, adminDeleteUser,
-         adminCompanies, adminCreateCompany, adminAssignModerator, adminRemoveAssignment, adminAPIUsage, adminHealth } from '../../api'
+         adminCompanies, adminCreateCompany, adminAssignModerator, adminRemoveAssignment, adminAPIUsage, adminHealth, logoutUser } from '../../api'
 import { useToast, ConfirmButton } from '../../components/Toast'
+import AccountSettings from '../../components/AccountSettings'
 import styles from './AdminDashboard.module.css'
 
 const ROLE_BADGE = {
@@ -247,7 +248,7 @@ export default function AdminDashboard() {
     if (tab === 'moderators') load('moderators')
   }, [tab, load])
 
-  const doLogout = () => { logout(); navigate('/login') }
+  const doLogout = () => { logoutUser().catch(() => {}); logout(); navigate('/login') }
 
   const filteredUsers = users.filter(u =>
     (!userFilter || u.name.toLowerCase().includes(userFilter.toLowerCase()) || u.email.toLowerCase().includes(userFilter.toLowerCase())) &&
@@ -292,6 +293,7 @@ export default function AdminDashboard() {
           <button className={styles.themeToggle} onClick={toggleDark} title="Toggle dark mode">
             {dark ? '○' : '●'}&nbsp;&nbsp;{dark ? 'Light mode' : 'Dark mode'}
           </button>
+          <AccountSettings className={styles.logoutBtn} label="Account" />
           <button className={styles.logoutBtn} onClick={doLogout}>Sign Out</button>
         </div>
       </aside>

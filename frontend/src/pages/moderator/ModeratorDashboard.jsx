@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { useDarkMode } from '../../auth/useDarkMode'
-import { modCompanies, modCompanyUsers, getPipelineHistory } from '../../api'
+import { modCompanies, modCompanyUsers, getPipelineHistory, logoutUser } from '../../api'
 import { useToast } from '../../components/Toast'
+import AccountSettings from '../../components/AccountSettings'
 import styles from './ModeratorDashboard.module.css'
 
 const ROLE_LABEL = { company_rep: 'Rep', company_user: 'User', moderator: 'Moderator', admin: 'Admin', main_admin: 'Main Admin' }
@@ -46,7 +47,7 @@ export default function ModeratorDashboard() {
     }
   }
 
-  const doLogout = () => { logout(); navigate('/login') }
+  const doLogout = () => { logoutUser().catch(() => {}); logout(); navigate('/login') }
 
   const totalUsers = companies.reduce((s, c) => s + (c.user_count || 0), 0)
   const totalCalls = companies.reduce((s, c) => s + (c.api_calls_used || 0), 0)
@@ -64,6 +65,7 @@ export default function ModeratorDashboard() {
           <button className={styles.themeBtn} onClick={toggleDark} title="Toggle dark mode">
             {dark ? '○' : '●'}
           </button>
+          <AccountSettings className={styles.logoutBtn} label="Account" />
           <button className={styles.logoutBtn} onClick={doLogout}>Sign Out</button>
         </div>
       </header>

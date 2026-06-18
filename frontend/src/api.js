@@ -139,6 +139,8 @@ export const getMe = () => request('/auth/me')
 
 export const logoutUser = () => request('/auth/logout', { method: 'POST' })
 
+export const updateMe = (data) => request('/auth/me', { method: 'PATCH', body: JSON.stringify(data) })
+
 // ── Admin ──────────────────────────────────────────────────────────────────────
 
 export const adminStats         = ()       => request('/admin/stats')

@@ -4,6 +4,7 @@ import styles from './Navbar.module.css'
 import { navItems } from '../data'
 import { logoutUser } from '../api'
 import { LogoMark } from './Logo'
+import AccountSettings from './AccountSettings'
 
 export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode }) {
   const { user, logout } = useAuth()
@@ -56,6 +57,7 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
         {user && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid var(--border)' }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{user.name}</span>
+            <AccountSettings />
             <button
               onClick={doLogout}
               style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 3, color: 'var(--text-muted)', fontSize: 11, padding: '3px 8px', cursor: 'pointer', fontFamily: 'inherit' }}
