@@ -109,6 +109,27 @@ export async function downloadReport(jobId) {
   URL.revokeObjectURL(url)
 }
 
+// ── Result editing & regeneration (v7) ──────────────────────────────────────────
+
+export const patchResult = (jobId, result) =>
+  request(`/pipeline/result/${jobId}`, { method: 'PATCH', body: JSON.stringify({ result }) })
+
+export const getOriginalResult = (jobId) => request(`/pipeline/result/${jobId}?original=true`)
+
+export const regenerateCopy = (jobId, projectBrief) =>
+  request(`/pipeline/regenerate/${jobId}`, { method: 'POST', body: JSON.stringify({ project_brief: projectBrief }) })
+
+export const getRegenerateStatus = (jobId) => request(`/pipeline/regenerate/status/${jobId}`)
+
+export const approveReview = (jobId, edits = {}) =>
+  request(`/pipeline/review/${jobId}`, { method: 'POST', body: JSON.stringify(edits) })
+
+export async function fetchReportBlob(jobId) {
+  const res = await fetch(`${BASE_URL}/pipeline/report/${jobId}`, { headers: authHeaders() })
+  if (!res.ok) throw new Error(`Report failed: ${res.statusText}`)
+  return res.blob()
+}
+
 // ── Auth ───────────────────────────────────────────────────────────────────────
 
 export const loginUser = (email, password) =>
@@ -117,6 +138,8 @@ export const loginUser = (email, password) =>
 export const getMe = () => request('/auth/me')
 
 export const logoutUser = () => request('/auth/logout', { method: 'POST' })
+
+export const updateMe = (data) => request('/auth/me', { method: 'PATCH', body: JSON.stringify(data) })
 
 // ── Admin ──────────────────────────────────────────────────────────────────────
 

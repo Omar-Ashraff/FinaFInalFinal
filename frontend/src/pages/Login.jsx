@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { loginUser } from '../api'
 import styles from './Login.module.css'
+import { LogoMark } from '../components/Logo'
 
 const ROLE_REDIRECT = {
   main_admin:   '/admin',
@@ -11,6 +12,13 @@ const ROLE_REDIRECT = {
   company_rep:  '/rep',
   company_user: '/app',
 }
+
+const DEMO_ACCOUNTS = [
+  ['admin@markestate.com', 'Admin123!', 'Main Admin'],
+  ['mod@markestate.com',   'Demo123!',  'Moderator'],
+  ['rep@misrprop.com',     'Demo123!',  'Company Rep'],
+  ['user@misrprop.com',    'Demo123!',  'Company User'],
+]
 
 export default function Login() {
   const { login }    = useAuth()
@@ -37,75 +45,89 @@ export default function Login() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.card}>
-        <div className={styles.logo}>
-          <div className={styles.logoBox}>M</div>
-          <span className={styles.logoName}>MARKESTATE</span>
+      {/* ── Left: cinematic brand panel ── */}
+      <aside className={styles.visual}>
+        <div className={styles.visualBg} />
+        <div className={styles.visualScrim} />
+        <div className={styles.visualInner}>
+          <div className={styles.brandRow}>
+            <LogoMark size={38} />
+            <span className={styles.logoName}>MARKESTATE</span>
+          </div>
+          <h2 className={styles.visualTitle}>
+            Sell the <em>persona</em>,<br />not the unit.
+          </h2>
+          <p className={styles.visualSub}>
+            Multi-agent AI that turns raw inventory into the campaign to move Egypt's unsold stock.
+          </p>
+          <div className={styles.visualMeta}>NGU 2025 · Multi-Agent Marketing Framework</div>
         </div>
+      </aside>
 
-        <h1 className={styles.title}>Sign in</h1>
-        <p className={styles.subtitle}>Multi-Agent Real Estate Marketing Platform</p>
-
-        <form onSubmit={handleSubmit}>
-          <div className={styles.field}>
-            <label className={styles.label}>Email</label>
-            <input
-              className={styles.input}
-              type="email"
-              placeholder="you@company.com"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              required
-              autoFocus
-            />
+      {/* ── Right: sign-in ── */}
+      <main className={styles.formSide}>
+        <div className={styles.card}>
+          <div className={styles.mobileBrand}>
+            <LogoMark size={38} />
+            <span className={styles.logoName}>MARKESTATE</span>
           </div>
 
-          <div className={styles.field}>
-            <label className={styles.label}>Password</label>
-            <input
-              className={styles.input}
-              type="password"
-              placeholder="••••••••"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              required
-            />
-          </div>
+          <h1 className={styles.title}>Sign in</h1>
+          <p className={styles.subtitle}>Welcome back to your marketing command center.</p>
 
-          {error && <div className={styles.error}>{error}</div>}
+          <form onSubmit={handleSubmit}>
+            <div className={styles.field}>
+              <label className={styles.label}>Email</label>
+              <input
+                className={styles.input}
+                type="email"
+                placeholder="you@company.com"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
 
-          <button className={styles.btn} type="submit" disabled={loading}>
-            {loading ? 'Signing in…' : 'Sign In →'}
-          </button>
+            <div className={styles.field}>
+              <label className={styles.label}>Password</label>
+              <input
+                className={styles.input}
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                required
+              />
+            </div>
 
-          <div style={{ textAlign: 'right', marginTop: 8 }}>
-            <Link to="/forgot-password" style={{ fontSize: 12, color: 'var(--accent)' }}>
-              Forgot password?
-            </Link>
-          </div>
-        </form>
+            {error && <div className={styles.error}>{error}</div>}
 
-        <div className={styles.hint}>
-          <div className={styles.hintTitle}>Demo accounts — click to fill</div>
-          {[
-            ['admin@markestate.com', 'Admin123!', 'Main Admin'],
-            ['mod@markestate.com',   'Demo123!',  'Moderator'],
-            ['rep@misrprop.com',     'Demo123!',  'Company Rep'],
-            ['user@misrprop.com',    'Demo123!',  'Company User'],
-          ].map(([em, pw, role]) => (
-            <button
-              key={em}
-              type="button"
-              className={styles.hintRow}
-              onClick={() => { setEmail(em); setPassword(pw); setError('') }}
-              title={`Sign in as ${role}`}
-            >
-              <span>{em} / {pw}</span>
-              <span className={styles.hintRole}>{role}</span>
+            <button className={styles.btn} type="submit" disabled={loading}>
+              {loading ? 'Signing in…' : <>Sign in <span className={styles.btnArrow}>→</span></>}
             </button>
-          ))}
+
+            <div className={styles.forgotRow}>
+              <Link to="/forgot-password" className={styles.forgot}>Forgot password?</Link>
+            </div>
+          </form>
+
+          <div className={styles.hint}>
+            <div className={styles.hintTitle}>Demo accounts <span className={styles.hintNote}>— click to fill</span></div>
+            {DEMO_ACCOUNTS.map(([em, pw, role]) => (
+              <button
+                type="button"
+                key={em}
+                className={styles.hintRow}
+                onClick={() => { setEmail(em); setPassword(pw); setError('') }}
+              >
+                <span className={styles.hintEmail}>{em}</span>
+                <span className={styles.hintRole}>{role}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      </main>
     </div>
   )
 }

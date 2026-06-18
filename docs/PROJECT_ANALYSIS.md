@@ -5,6 +5,17 @@ Team: Mohamed El-Sayed, Salma Tawfik, Youssef Aboelezz, Omar Ashraf
 
 ---
 
+> **Update — merged build (June 2026).** This document's core remains accurate; the
+> following capabilities were added by merging the v7 fork: a **provider-agnostic LLM
+> client** (Anthropic → Groq → Gemini → rule-based, `backend/llm.py`); a new
+> **InsightsAgent** mining decision-grade facts from the user's own data; **sold-unit
+> exclusion** + a portfolio-summary headline; **human-in-the-loop review checkpoints**
+> (approve/edit personas and budgets mid-run); **editable results** + copy
+> **regeneration** with a revertable original; a **NetLogo agent-based Simulation**
+> (replacing the canvas funnel — see SIMULATION.md); and a full visual redesign. The
+> operational layer (CRM/units/tracker/etc.) and security model below are unchanged. A
+> **pytest suite (36 tests)** now covers the backend. Limitations §10 updated inline.
+
 ## 1. Abstract
 
 MARKESTATE is a full-stack, multi-tenant SaaS platform that automates the entire real-estate marketing workflow. A user uploads a raw unit inventory or CRM export (CSV/XLSX); an orchestrated pipeline of **11 specialized agents** combines unsupervised machine learning (K-Means clustering), large language models (Claude Sonnet 4.6), and deterministic domain models to produce buyer segments, rich personas, market research, lead-priority scores, a week-by-week campaign plan, multi-channel ad creative, email nurture sequences, ROI forecasts, and a branded PDF report. The platform wraps this AI core in a role-based workspace (admin / moderator / company rep / company user) with a lead CRM, unit inventory manager, campaign performance tracker, content calendar, and financial calculators — closing the gap between AI-generated strategy and day-to-day sales operations in the Egyptian real-estate market.

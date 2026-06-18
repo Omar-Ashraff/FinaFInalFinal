@@ -69,7 +69,10 @@ SOURCE_SCORES = {
     "vip event": 6, "international portal": 6,
 }
 VIEW_SCORES    = {"sea": 3, "garden": 2, "city": 1, "park": 2, "pool": 2, "other": 1}
-QUALITY_SCORES = {"ultra-luxury": 5, "luxury": 4, "premium": 3, "standard": 2, "basic": 1}
+QUALITY_SCORES = {"ultra-luxury": 5, "luxury": 4, "premium": 3, "standard": 2, "basic": 1,
+                  # Egyptian listings express 'quality' as a Finishing level — map those
+                  # too, otherwise every unit collapses to the default 2 (a dead feature).
+                  "fully finished": 4, "semi finished": 3, "core & shell": 2, "old finishing": 1}
 
 
 class IngestionAgent:
@@ -192,6 +195,19 @@ class IngestionAgent:
         df["is_north_coast"]    = df["location"].str.lower().str.contains(
             "coast|sahel|ras|marina|hacienda", regex=True
         ).astype(int)
+
+        # ── Lifecycle / unsold-inventory signals (the product's whole thesis) ──
+        # These columns survive ingestion from the source file when present; we
+        # normalise them here so clustering, scoring, insights and the campaign
+        # can reason about which stock is unsold and how long it has been stuck.
+        status_col = df["Status"] if "Status" in df.columns else pd.Series(["Available"] * len(df))
+        df["status"]            = status_col.fillna("Available").astype(str).str.strip()
+        df["is_available"]      = (~df["status"].str.lower().eq("sold")).astype(int)
+        dom_col = df["Days_On_Market"] if "Days_On_Market" in df.columns else pd.Series([0] * len(df))
+        df["days_on_market"]    = pd.to_numeric(dom_col, errors="coerce").fillna(0).clip(0, 5000).astype(int)
+        deliv_col = df["Delivery_Status"] if "Delivery_Status" in df.columns else pd.Series([""] * len(df))
+        df["is_ready_to_move"]  = deliv_col.astype(str).str.lower().str.contains("ready", na=False).astype(int)
+
         df["_record_id"] = df["unit_id"]
         df["_label_hint"] = df.get("project_name", pd.Series([""] * len(df))).fillna("")
         return df

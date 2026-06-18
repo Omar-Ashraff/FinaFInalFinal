@@ -1,8 +1,10 @@
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { logoutUser } from '../api'
 import styles from './Navbar.module.css'
 import { navItems } from '../data'
+import { logoutUser } from '../api'
+import { LogoMark } from './Logo'
+import AccountSettings from './AccountSettings'
 
 export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode }) {
   const { user, logout } = useAuth()
@@ -15,7 +17,7 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
   }
 
   const doLogout = () => {
-    logoutUser().catch(() => {})  // invalidate the JWT server-side; ignore failures
+    logoutUser().catch(() => {})   // revoke JWT server-side; ignore failures
     logout()
     navigate('/login')
   }
@@ -23,7 +25,7 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
   return (
     <nav className={styles.nav}>
       <div className={styles.brand}>
-        <div className={styles.logo}>M</div>
+        <LogoMark size={32} />
         <span className={styles.brandName}>MARKESTATE</span>
         <span className={styles.brandSub}>Multi-Agent AI</span>
       </div>
@@ -55,6 +57,7 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
         {user && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid var(--border)' }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{user.name}</span>
+            <AccountSettings />
             <button
               onClick={doLogout}
               style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 3, color: 'var(--text-muted)', fontSize: 11, padding: '3px 8px', cursor: 'pointer', fontFamily: 'inherit' }}

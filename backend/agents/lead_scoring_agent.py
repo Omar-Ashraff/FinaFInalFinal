@@ -28,7 +28,11 @@ class LeadScoringAgent:
         strategies: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         paired  = list(zip(personas, strategies))
-        results = [self._score(p, s) for p, s in paired]
+        # revenue is scored RELATIVE to the portfolio's largest segment, so
+        # luxury portfolios don't saturate an absolute cap into a flat ranking
+        max_rev = max((p.get("unit_count", 0) or 0) * (p.get("avg_unit_price", 0) or 0)
+                      for p, _ in paired) if paired else 0
+        results = [self._score(p, s, max_rev) for p, s in paired]
         ranked  = sorted(results, key=lambda x: x["score"], reverse=True)
         for i, r in enumerate(ranked):
             r["rank"] = i + 1
@@ -36,14 +40,14 @@ class LeadScoringAgent:
 
     # ── scoring ───────────────────────────────────────────────────────────────
 
-    def _score(self, persona: dict, strategy: dict) -> dict:
+    def _score(self, persona: dict, strategy: dict, max_rev: float = 0) -> dict:
         bd = {}
 
-        # 1. Revenue opportunity (30 pts) — how much money is actually at stake
+        # 1. Revenue opportunity (30 pts) — share of the portfolio's money at stake
         unit_count  = persona.get("unit_count", 0)
         avg_price   = persona.get("avg_unit_price", 0)
         revenue     = unit_count * avg_price
-        bd["revenue_opportunity"] = min(30, int(revenue / 40_000_000))  # 30 = 1.2B EGP
+        bd["revenue_opportunity"] = int(30 * revenue / max_rev) if max_rev else 0
 
         # 2. Budget fit (25 pts) — does unit price land inside buyer's buying power
         bd["budget_fit"] = self._price_fit(avg_price, persona.get("budget_range", ""))

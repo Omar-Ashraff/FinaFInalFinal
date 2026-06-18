@@ -10,7 +10,19 @@ import ResetPassword from './pages/ResetPassword.jsx'
 import AdminDashboard from './pages/admin/AdminDashboard.jsx'
 import ModeratorDashboard from './pages/moderator/ModeratorDashboard.jsx'
 import RepDashboard from './pages/rep/RepDashboard.jsx'
+import Lenis from 'lenis'
 import './index.css'
+
+// Buttery, video-like smooth scrolling across the whole app.
+if (typeof window !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const lenis = new Lenis({
+    duration: 1.1,
+    easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+    smoothWheel: true,
+  })
+  const raf = (time) => { lenis.raf(time); requestAnimationFrame(raf) }
+  requestAnimationFrame(raf)
+}
 
 const ROLE_HOME = {
   main_admin:   '/admin',

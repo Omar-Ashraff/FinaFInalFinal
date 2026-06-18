@@ -202,7 +202,7 @@ export const SAMPLE_RESULT = {
       projected_reservations: 189,
       cost_per_lead: 3299,
       cost_per_reservation: 27910,
-      payback_weeks: '3.2 weeks',
+      payback_period: '4.5 months',
     },
     baseline_scenario:  { leads: 439,  site_visits: 176, reservations: 30,  sales: 22,  cpl: 12012, conversion_rate: '6.8%',  projected_revenue: 2200000,  roi_pct: -58 },
     optimized_scenario: { leads: 1599, site_visits: 640, reservations: 189, sales: 140, cpl: 3299,  conversion_rate: '11.8%', projected_revenue: 14000000, roi_pct: 165 },

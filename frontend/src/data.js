@@ -67,7 +67,7 @@ export const agents = [
     name: "Content Agent",
     role: "Creative Production",
     icon: "▦",
-    color: "#1A4A4A",
+    color: "var(--accent)",
     desc: "Generates all creative assets per persona: phase-aware ad copy, 60-second video scripts with scene breakdowns, 3-message WhatsApp drip sequences, Instagram caption variants, and platform-specific targeting lists for Facebook, Google, LinkedIn, and TikTok.",
     outputs: ["Phase-aware ad copy per funnel stage", "60-sec video script with scene breakdown", "WhatsApp drip sequence + Instagram variants", "Facebook interests, Google keywords, LinkedIn filters"],
   },
@@ -76,7 +76,7 @@ export const agents = [
     name: "Report Agent",
     role: "PDF Generation",
     icon: "▤",
-    color: "#0E8B8B",
+    color: "var(--accent)",
     desc: "Consumes the complete output of all 8 upstream agents and compiles a professional branded PDF report. Includes cover page, executive summary, clustering tables, persona cards, strategy breakdown, campaign plan, content samples, and full analytics. Downloadable in one click.",
     outputs: ["Branded A4 PDF report", "7-section structured document", "Client-ready presentation artifact"],
   },
@@ -122,7 +122,7 @@ export const pipeline = [
   },
 ];
 
-export const navItems = ["Overview", "Pipeline", "Agents", "Simulation", "Run Pipeline", "Run History", "Tools", "Metrics"];
+export const navItems = ["Overview", "Pipeline", "Agents", "Run Pipeline", "Simulation", "Run History", "Tools", "Metrics"];
 
 export const teamMembers = ["Mohamed El-Sayed", "Salma Tawfik", "Youssef Aboelezz", "Omar Ashraf"];
 

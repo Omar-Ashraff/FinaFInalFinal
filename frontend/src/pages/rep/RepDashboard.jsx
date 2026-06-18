@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { useDarkMode } from '../../auth/useDarkMode'
-import { repCompany, repUsers, repInviteUser, repToggleUser, repRemoveUser } from '../../api'
+import { repCompany, repUsers, repInviteUser, repToggleUser, repRemoveUser, logoutUser } from '../../api'
 import { useToast, ConfirmButton } from '../../components/Toast'
+import AccountSettings from '../../components/AccountSettings'
 import styles from './RepDashboard.module.css'
 
 function InviteModal({ onClose, onSave }) {
@@ -71,7 +72,7 @@ export default function RepDashboard() {
       .finally(() => setLoading(false))
   }, [])
 
-  const doLogout = () => { logout(); navigate('/login') }
+  const doLogout = () => { logoutUser().catch(() => {}); logout(); navigate('/login') }
 
   const handleToggle = async (id) => {
     try {
@@ -110,6 +111,7 @@ export default function RepDashboard() {
           <button className={styles.themeBtn} onClick={toggleDark} title="Toggle dark mode">
             {dark ? '○' : '●'}
           </button>
+          <AccountSettings className={styles.logoutBtn} label="Account" />
           <button className={styles.logoutBtn} onClick={doLogout}>Sign Out</button>
         </div>
       </header>

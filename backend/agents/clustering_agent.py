@@ -150,6 +150,17 @@ class ClusteringAgent:
             vals = [float(u.get(f, 0) or 0) for u in members]
             centroid[f"avg_{f}"] = round(float(np.mean(vals)), 3)
 
+        # Core pricing stats — personas, budget estimation, analytics and
+        # insights depend on these regardless of which features K-means used
+        for col in ("price", "area", "price_per_sqm", "discount"):
+            key = f"avg_{col}"
+            if key not in centroid:
+                vals = [float(u.get(col, 0) or 0) for u in members if (u.get(col) or 0)]
+                centroid[key] = round(float(np.mean(vals)), 3) if vals else 0
+        psms = sorted(float(u.get("price_per_sqm", 0) or 0)
+                      for u in members if (u.get("price_per_sqm") or 0) > 0)
+        centroid["median_price_per_sqm"] = round(psms[len(psms) // 2], 2) if psms else 0
+
         # Mode-specific extras
         sample = members[0]
         if "location" in sample:
@@ -164,6 +175,16 @@ class ClusteringAgent:
                 p = str(u.get("assigned_persona", "Unknown"))
                 personas[p] = personas.get(p, 0) + 1
             centroid["persona_breakdown"] = personas
+
+        # Unsold-inventory lifecycle stats — REAL, from each member unit. Sold
+        # units were dropped upstream, so these describe how stuck the LIVE stock is.
+        doms = [int(u.get("days_on_market", 0) or 0) for u in members if u.get("days_on_market") is not None]
+        if doms:
+            centroid["avg_days_on_market"] = round(sum(doms) / len(doms), 1)
+            centroid["stale_share"]        = round(sum(1 for d in doms if d >= 180) / len(doms), 3)
+        readys = [int(u.get("is_ready_to_move", 0) or 0) for u in members]
+        if readys:
+            centroid["pct_ready_to_move"]  = round(sum(readys) / len(readys), 3)
         return centroid
 
     def _assign_label(self, members: list, centroid: dict, mode: str, cid: int) -> str:

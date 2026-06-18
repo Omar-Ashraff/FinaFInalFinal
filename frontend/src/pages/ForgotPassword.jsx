@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { forgotPassword } from '../api'
 import styles from './Login.module.css'
+import { LogoMark } from '../components/Logo'
 
 export default function ForgotPassword() {
   const [email,   setEmail]   = useState('')
@@ -29,7 +30,7 @@ export default function ForgotPassword() {
     <div className={styles.page}>
       <div className={styles.card}>
         <div className={styles.logo}>
-          <div className={styles.logoBox}>M</div>
+          <LogoMark size={36} />
           <span className={styles.logoName}>MARKESTATE</span>
         </div>
 

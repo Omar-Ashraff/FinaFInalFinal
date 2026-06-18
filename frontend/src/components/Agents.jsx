@@ -55,7 +55,7 @@ export default function Agents({ agentConfig, setAgentConfig, defaultConfig, set
         </h2>
         <p className={styles.subtitle}>
           Each agent is a specialized intelligence unit. Click any card to inspect it —
-          cards marked <strong style={{ color: 'rgba(14,139,139,0.9)' }}>⚙ Configurable</strong> expose
+          cards marked <strong style={{ color: 'var(--accent)' }}>⚙ Configurable</strong> expose
           controls that shape the pipeline output.
         </p>
 
@@ -321,8 +321,8 @@ export default function Agents({ agentConfig, setAgentConfig, defaultConfig, set
             <div style={{ flex: 1 }} />
             <button className={styles.configResetBtn} onClick={resetAll}>Reset Defaults</button>
             {setActiveNav && (
-              <button className={styles.configRunBtn} onClick={() => setActiveNav('Run Pipeline')}>
-                Go to Run Pipeline →
+              <button className={styles.configRunBtn} onClick={() => setActiveNav('Demo')}>
+                Go to Demo →
               </button>
             )}
           </div>

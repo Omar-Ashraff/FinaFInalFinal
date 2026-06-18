@@ -1,0 +1,185 @@
+;; MARKESTATE market sandbox — illustrative agent-based model.
+;; Buyer leads spawn per channel (proportional to channel budget / CPL),
+;; carry a segment interest, and try to reserve units in their segment's zone.
+;; Outcomes EMERGE from the matching mechanic — nothing is hardcoded.
+;; Data (channels, budgets, CPLs, segments, units, weights, affinity) is
+;; injected from the real pipeline run via the postMessage bridge.
+
+globals [
+  channel-names channel-budgets channel-cpls   ;; injected from sim_payload
+  segment-names segment-units segment-weights  ;; injected from sim_payload
+  affinity                                      ;; affinity [channel] [segment], from real budget mix
+  total-leads spawn-per-tick                    ;; set from the React control panel
+  spent reservations wasted spawned
+  unit-scale
+]
+
+breed [ units unit ]
+breed [ leads lead ]
+
+units-own [ seg sold? ]
+leads-own [ seg src-channel patience ]
+
+to startup
+  ;; sample data so the model runs standalone; the app overwrites via the bridge
+  set channel-names    [ "Instagram" "Facebook" "WhatsApp" "LinkedIn" ]
+  set channel-budgets  [ 80000 60000 30000 40000 ]
+  set channel-cpls     [ 800 600 300 1500 ]
+  set segment-names    [ "Luxury Buyers" "Growing Families" "Young Professionals" ]
+  set segment-units    [ 18 42 30 ]
+  set segment-weights  [ 0.45 0.35 0.20 ]
+  set affinity [ [ 0.70 0.20 0.10 ] [ 0.20 0.50 0.30 ] [ 0.10 0.50 0.40 ] [ 0.80 0.10 0.10 ] ]
+  set total-leads 400
+  set spawn-per-tick 4
+  setup
+end
+
+to setup
+  clear-turtles
+  clear-all-plots
+  clear-ticks
+  set spent 0
+  set reservations 0
+  set wasted 0
+  set spawned 0
+  let n length segment-names
+  ask patches [
+    let z floor ((pxcor - min-pxcor) / (world-width / n))
+    set pcolor ifelse-value (z mod 2 = 0) [ 1 ] [ 1.5 ]
+  ]
+  let total-units sum segment-units
+  set unit-scale max (list 1 (ceiling (total-units / 150)))
+  let i 0
+  repeat n [
+    let zx zone-center i n
+    create-units max (list 1 round ((item i segment-units) / unit-scale)) [
+      set seg i
+      set sold? false
+      set shape "house"
+      set color gray + 2
+      set size 1.4
+      setxy (zx + random-float 6 - 3) (min-pycor + 2 + random-float (world-height - 10))
+    ]
+    set i i + 1
+  ]
+  reset-ticks
+end
+
+to go
+  if (spawned >= total-leads and not any? leads) or (not any? units with [ not sold? ]) [ stop ]
+  let n-ch length channel-names
+  let eff n-values n-ch [ ci -> effective-budget ci ]
+  repeat spawn-per-tick [
+    if spawned < total-leads [
+      let c pick-weighted (map [ [ b cpl ] -> b / max (list cpl 1) ] eff channel-cpls)
+      let s ifelse-value (targeting-mode = "AI-targeted")
+        [ pick-weighted (boosted-affinity c) ]
+        [ random (length segment-names) ]
+      create-leads 1 [
+        set seg s
+        set src-channel c
+        set patience lead-patience
+        set shape "person"
+        set size 1.1
+        set color item (s mod 14) base-colors
+        setxy random-xcor (max-pycor - 1)
+      ]
+      set spawned spawned + 1
+      set spent spent + item c channel-cpls   ;; acquiring one lead costs ~ its channel CPL
+    ]
+  ]
+  ask leads [
+    let zx zone-center seg (length segment-names)
+    facexy zx (ycor - 2)
+    rt (random 41) - 20
+    fd 0.6
+    if ycor < min-pycor + 1 [ set ycor min-pycor + 1 ]
+    let candidate one-of (units in-radius 1.6) with [ (not sold?) and seg = [ seg ] of myself ]
+    if candidate != nobody [
+      ;; conversion strength = base assumption x how well this lead's source
+      ;; channel matches its segment in the REAL plan's budget mix
+      let match item seg (item src-channel affinity)
+      ifelse random-float 1 < ((base-conversion-rate / 100) * (0.15 + 1.7 * match)) [
+        ask candidate [ set sold? true  set color lime  set size 1.8 ]
+        set reservations reservations + 1
+        die
+      ] [
+        ;; failed pitch: lead cools off and looks elsewhere — mismatched leads
+        ;; burn patience fast, which is what makes blanket targeting wasteful
+        set patience patience - 12
+        rt 90 + random 180
+        fd 2
+      ]
+    ]
+    set patience patience - 1
+    if patience <= 0 [
+      set wasted wasted + 1
+      die
+    ]
+  ]
+  tick
+end
+
+to-report zone-center [ idx n ]
+  report min-pxcor + (world-width / n) * (idx + 0.5)
+end
+
+to-report channel-labels
+  report [ "C1" "C2" "C3" "C4" "C5" "C6" ]
+end
+
+to-report effective-budget [ ci ]
+  let b item ci channel-budgets
+  let labels channel-labels
+  let from-idx position shift-from labels
+  let to-idx position shift-to labels
+  if (from-idx != false) and (to-idx != false) and (from-idx != to-idx) and (from-idx < length channel-budgets) and (to-idx < length channel-budgets) [
+    let moved (item from-idx channel-budgets) * (shift-pct / 100)
+    if ci = from-idx [ set b b - moved ]
+    if ci = to-idx [ set b b + moved ]
+  ]
+  report max (list b 0)
+end
+
+to-report pick-weighted [ ws ]
+  let total sum ws
+  if total <= 0 [ report random length ws ]
+  let r random-float total
+  let acc 0
+  let i 0
+  while [ i < length ws ] [
+    set acc acc + item i ws
+    if r < acc [ report i ]
+    set i i + 1
+  ]
+  report (length ws) - 1
+end
+
+to-report boosted-affinity [ ci ]
+  let row item ci affinity
+  let n length segment-names
+  ;; AI targeting adapts toward REMAINING inventory (like an optimizing
+  ;; campaign reallocating spend) — blanket mode stays static. This is what
+  ;; makes AI targeting matter on portfolios with concentrated inventory.
+  let avail n-values n [ i -> count units with [ (not sold?) and seg = i ] ]
+  let total-avail max (list (sum avail) 1)
+  let weighted (map [ [ a w v ] -> a * w * (0.2 + (v / total-avail)) ] row segment-weights avail)
+  let p-idx position prioritized-segment [ "S1" "S2" "S3" "S4" "S5" "S6" ]
+  if (p-idx != false) and (p-idx < n) [
+    set weighted n-values n [ i -> ifelse-value (i = p-idx) [ 2 * item i weighted ] [ item i weighted ] ]
+  ]
+  report weighted
+end
+
+to-report absorbed-pct
+  let t count units
+  report ifelse-value (t = 0) [ 0 ] [ 100 * (count units with [ sold? ]) / t ]
+end
+
+to-report cost-per-reservation
+  report ifelse-value (reservations = 0) [ 0 ] [ spent / reservations ]
+end
+
+to-report wasted-rate
+  report ifelse-value (spawned = 0) [ 0 ] [ 100 * wasted / spawned ]
+end

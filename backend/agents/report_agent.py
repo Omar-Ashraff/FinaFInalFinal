@@ -437,6 +437,24 @@ class ReportAgent:
                 ])
             story.append(self._table(pp_data, col_widths=[42*mm, 28*mm, 18*mm, 18*mm, 30*mm, 38*mm]))
 
+        # ── 8. DATA INSIGHTS ─────────────────────────────────────────────────
+        ins_block = result.get("insights") or {}
+        ins_items = ins_block.get("insights") or []
+        if ins_items:
+            story.append(Spacer(1, 8*mm))
+            story += self._section_header("08", "DATA INSIGHTS & RECOMMENDED ACTIONS", st)
+            if ins_block.get("narrative"):
+                story.append(self._insight_box(ins_block["narrative"], st))
+                story.append(Spacer(1, 4*mm))
+            ins_data = [["", "FINDING", "RECOMMENDED ACTION"]]
+            for i in ins_items[:10]:
+                ins_data.append([
+                    i.get("severity", "").upper(),
+                    Paragraph(f"<b>{i.get('title','')}</b><br/>{i.get('finding','')}", st["body"]),
+                    Paragraph(i.get("action", ""), st["body"]),
+                ])
+            story.append(self._table(ins_data, col_widths=[26*mm, 74*mm, 74*mm]))
+
         return story
 
     # ── helpers ───────────────────────────────────────────────────────────────
