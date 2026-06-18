@@ -8,11 +8,12 @@ from .campaign_agent      import CampaignAgent
 from .content_agent       import ContentAgent
 from .email_agent         import EmailAgent
 from .analytics_agent     import AnalyticsAgent
+from .insights_agent      import InsightsAgent
 from .report_agent        import ReportAgent
 
 __all__ = [
     "IngestionAgent", "ClusteringAgent", "PersonaAgent",
     "StrategyAgent", "ResearchAgent", "LeadScoringAgent",
     "CampaignAgent", "ContentAgent", "EmailAgent",
-    "AnalyticsAgent", "ReportAgent",
+    "AnalyticsAgent", "InsightsAgent", "ReportAgent",
 ]

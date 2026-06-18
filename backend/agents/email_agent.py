@@ -13,6 +13,7 @@ import logging
 from typing import Any
 from anthropic import Anthropic
 from dotenv import load_dotenv
+from llm import get_llm_client, extract_json
 from .prompts import EGYPTIAN_CONTEXT, format_brief
 
 load_dotenv()
@@ -31,8 +32,7 @@ class EmailAgent:
     """Layer 8.5 — Email Drip Sequence Generation."""
 
     def __init__(self):
-        api_key    = os.getenv("ANTHROPIC_API_KEY", "")
-        self.client = Anthropic(api_key=api_key) if api_key else None
+        self.client = get_llm_client()   # Anthropic > Gemini > None (rule-based)
 
     def run(
         self,
@@ -66,16 +66,32 @@ class EmailAgent:
     def _llm_sequence(self, strategy: dict, brief: dict | None) -> list[dict]:
         persona   = strategy.get("persona_name", "Buyer")
         msg       = strategy.get("messaging", {})
+        mr        = strategy.get("market_research", {})
         brief_str = format_brief(brief or {})
+        loc   = mr.get("location", "Egypt")
+        psm   = strategy.get("actual_price_psm", 0) or mr.get("avg_price_psm", 0) or 0
+        ready = mr.get("pct_ready_to_move", 0) or 0
+        dom   = mr.get("avg_days_on_market", 0) or 0
+        facts = (f"- Location: {loc}\n- Average price per sqm: {psm:,.0f} EGP\n"
+                 f"- Ready-to-move share: {ready:.0%}\n- Average days on market: {dom:.0f}")
 
         prompt = f"""You are an email marketing specialist for Egyptian real estate. Write a 5-email nurture sequence.
 {f"{chr(10)}{brief_str}" if brief_str else ""}
 {EGYPTIAN_CONTEXT}
-Persona: {persona}
+Persona (segment archetype — NOT the recipient's name): {persona}
 Emotional angle: {msg.get('emotional', '')}
 Rational angle:  {msg.get('rational', '')}
 Lifestyle angle: {msg.get('lifestyle', '')}
-Channels context: {', '.join(strategy.get('channels', [])[:3])}
+
+REAL FIGURES FOR THIS SEGMENT (the ONLY numbers you may cite):
+{facts}
+
+STRICT RULES — graduation-defense demo, fabricated data will be caught:
+- Greet the reader with the literal merge tag {{{{FirstName}}}} — never the segment archetype above.
+- Use ONLY the real figures above. Do NOT invent reservation %, units-sold counts, price-increase %,
+  delivery dates, or scarcity ("only 3 units left", "closing Friday"). Omit any number you do not have.
+- Do NOT leave bracketed placeholders like [Name], [price], [date] in the output — write finished text.
+- The location must be {loc}.
 
 Write exactly 5 emails. Return ONLY valid JSON array:
 [
@@ -131,9 +147,9 @@ Write exactly 5 emails. Return ONLY valid JSON array:
                 messages=[{"role": "user", "content": prompt}],
             )
             text  = resp.content[0].text.strip()
-            match = re.search(r'\[.*\]', text, re.DOTALL)
-            if match:
-                return json.loads(match.group())
+            data  = extract_json(text)
+            if data:
+                return data
         except Exception as e:
             logger.error(f"[EmailAgent] Claude error for '{strategy.get('persona_name')}': {e}")
 
@@ -151,7 +167,15 @@ Write exactly 5 emails. Return ONLY valid JSON array:
         plan    = b.get("payment_plan") or "flexible installment plans"
         loc     = b.get("location")     or mr.get("location", "Cairo")
         price   = b.get("starting_price") or "competitive pricing"
-        delivery= b.get("delivery")     or "2026"
+        delivery= b.get("delivery")     or "on the published schedule"
+        # Real, data-derived lines — no invented reservations / scarcity / price hikes.
+        greeting   = "{{FirstName}}"     # a real mail-merge tag, never the segment label
+        ready      = mr.get("pct_ready_to_move", 0) or 0
+        dom        = mr.get("avg_days_on_market", 0) or 0
+        ready_line = (f"{ready:.0%} of the available units in {loc} are ready to move"
+                      if ready else f"units in {loc} are available now")
+        market_line= (f"units are selling in about {dom:.0f} days on average, and {ready_line}"
+                      if dom else ready_line)
 
         return [
             {
@@ -160,7 +184,7 @@ Write exactly 5 emails. Return ONLY valid JSON array:
                 "subject":      f"Welcome — Your exclusive look at {project}",
                 "preview_text": f"We saved something for you in {loc}.",
                 "body":         (
-                    f"Dear {persona},\n\n"
+                    f"Dear {greeting},\n\n"
                     f"Thank you for your interest in {project}.\n\n"
                     f"{msg.get('emotional', 'This is a home worth waiting for.')}\n\n"
                     f"We are based in {loc} and this project represents one of the most compelling opportunities we have brought to market this year.\n\n"
@@ -176,6 +200,7 @@ Write exactly 5 emails. Return ONLY valid JSON array:
                 "subject":      f"{project}: Payment plan & key features inside",
                 "preview_text": f"{plan} — here is exactly how it works.",
                 "body":         (
+                    f"Dear {greeting},\n\n"
                     f"Here is what makes {project} stand out for buyers like you:\n\n"
                     f"• Starting from {price}\n"
                     f"• Payment plan: {plan}\n"
@@ -190,14 +215,13 @@ Write exactly 5 emails. Return ONLY valid JSON array:
             {
                 "type":         "social_proof",
                 "day":          7,
-                "subject":      f"Why {persona}s are choosing {project}",
-                "preview_text": "Over 40% of units already reserved — here is why.",
+                "subject":      f"Why buyers like you are choosing {project}",
+                "preview_text": f"A closer look at {project} and its community.",
                 "body":         (
-                    f"I wanted to share something that might be reassuring.\n\n"
-                    f"Since launch, {project} has seen strong demand — over 40% of units are already reserved, "
-                    f"predominantly by buyers who match your profile.\n\n"
-                    f"The developer, {dev}, has delivered {3 if not b.get('developer') else 'multiple'} projects on schedule and within specification. "
-                    f"Our track record speaks for itself.\n\n"
+                    f"Dear {greeting},\n\n"
+                    f"I wanted to share why {project} is resonating with buyers who match your profile.\n\n"
+                    f"{ready_line.capitalize()}, so you can plan your move with confidence.\n\n"
+                    f"The developer, {dev}, focuses on delivering on schedule and to specification.\n\n"
                     f"{msg.get('lifestyle', 'A community built around what matters most.')}\n\n"
                     f"I would love to arrange a private site visit at a time that suits you. "
                     f"Seeing it in person changes everything."
@@ -208,16 +232,14 @@ Write exactly 5 emails. Return ONLY valid JSON array:
             {
                 "type":         "market_insight",
                 "day":          14,
-                "subject":      f"The {loc} market in 2025 — what you need to know",
-                "preview_text": "EGP dynamics are creating a rare buying window right now.",
+                "subject":      f"The {loc} market today — what you need to know",
+                "preview_text": f"Where {project} sits in the current {loc} market.",
                 "body":         (
-                    f"A quick market update that is directly relevant to your decision.\n\n"
-                    f"The {loc} real estate market is experiencing {mr.get('demand_trend', 'strong demand growth')}. "
-                    f"With the EGP stabilising and property values holding firm in USD terms, "
-                    f"buyers who act now are locking in prices before the next phase increase.\n\n"
-                    f"Key drivers: {', '.join(mr.get('demand_drivers', ['urban expansion', 'limited supply'])[:3])}.\n\n"
-                    f"I am not saying this to create urgency — I am saying it because the data supports it. "
-                    f"Happy to share the full market brief if useful."
+                    f"Dear {greeting},\n\n"
+                    f"A quick, data-based update relevant to your decision.\n\n"
+                    f"Across the available inventory in {loc}, {market_line}.\n\n"
+                    f"Key drivers in this area: {', '.join(mr.get('demand_drivers', ['urban expansion', 'limited supply'])[:3])}.\n\n"
+                    f"Happy to share the full breakdown for your preferred unit type whenever it is useful."
                 ),
                 "cta_text":  "Send Me the Market Brief",
                 "cta_url":   "[WEBSITE_URL]",
@@ -225,16 +247,15 @@ Write exactly 5 emails. Return ONLY valid JSON array:
             {
                 "type":         "urgency_close",
                 "day":          21,
-                "subject":      f"Final notice: {project} — units closing this week",
-                "preview_text": "Phase 1 pricing ends Friday. Here is what remains.",
+                "subject":      f"Ready to take the next step on {project}?",
+                "preview_text": f"Ready-to-move options in {loc} and a no-risk way to hold one.",
                 "body":         (
-                    f"I want to be direct with you.\n\n"
-                    f"We have {3 if not b.get('starting_price') else 'a limited number of'} units remaining at the current launch price for {project}. "
-                    f"Phase 2 pricing takes effect at the end of this week, and it will be 10–15% higher.\n\n"
-                    f"If you have been considering this, now is the moment.\n\n"
-                    f"I can hold a unit in your name for 48 hours with a fully refundable reservation deposit — "
-                    f"giving you time to complete due diligence without losing your preferred unit or price.\n\n"
-                    f"Reply YES and I will send the reservation details within the hour."
+                    f"Dear {greeting},\n\n"
+                    f"I want to be direct and helpful.\n\n"
+                    f"{ready_line.capitalize()} — so if one fits what you are looking for, you can move on your own timeline.\n\n"
+                    f"I can hold a unit in your name for 48 hours with a fully refundable reservation deposit, "
+                    f"giving you time to complete due diligence without losing your preferred unit.\n\n"
+                    f"Reply YES and I will send the details within the hour."
                 ),
                 "cta_text":  "Reserve My Unit",
                 "cta_url":   "[WEBSITE_URL]",

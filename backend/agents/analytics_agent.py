@@ -56,6 +56,9 @@ class AnalyticsAgent:
         per_persona= self._per_persona_metrics(strategies)
 
         return {
+            "assumptions_note":    ("Illustrative projection from industry-benchmark assumptions "
+                                    "(CPL, funnel conversion rates, 2.5% commission) — not a guaranteed "
+                                    "forecast. Adjust the levers in the Simulation tab with your own actuals."),
             "total_budget":        total_budget,
             "total_est_leads":     total_leads,
             "avg_unit_price":      avg_unit_price,
@@ -71,7 +74,7 @@ class AnalyticsAgent:
                 "projected_revenue":     optimized["projected_revenue"],
                 "cost_per_lead":         optimized["cpl"],
                 "cost_per_reservation":  optimized["cost_per_reservation"],
-                "payback_weeks":         self._payback_weeks(total_budget, optimized["projected_revenue"], weeks),
+                "payback_period":        self._payback_period(total_budget, optimized["projected_revenue"]),
             },
         }
 
@@ -87,14 +90,28 @@ class AnalyticsAgent:
                 prices.append(psm * 120)
         return int(sum(prices) / len(prices)) if prices else 3_000_000
 
+    @staticmethod
+    def _luxury_factor(unit_price: int) -> float:
+        """Funnel conversion scales down with ticket size — a 65M EGP villa
+        does not reserve at mass-market rates. Keeps ROI projections sane."""
+        if unit_price >= 30_000_000:
+            return 0.25
+        if unit_price >= 10_000_000:
+            return 0.4
+        if unit_price >= 3_000_000:
+            return 0.7
+        return 1.0
+
     def _baseline_scenario(self, budget: int, unit_price: int) -> dict:
         b         = BASELINE_ASSUMPTIONS
+        lf        = self._luxury_factor(unit_price)
         leads     = int(budget / b["baseline_cpl"])
         visits    = int(leads * b["lead_to_visit_rate"])
-        reserves  = int(visits * b["visit_to_reservation_rate"])
-        sales     = int(reserves * b["reservation_to_sale_rate"])
+        reserves  = int(visits * b["visit_to_reservation_rate"] * lf)
+        sales     = int(reserves * b["reservation_to_sale_rate"] * lf)
         revenue   = int(sales * unit_price * b["avg_commission_pct"])
-        roi       = ((revenue - budget) / budget * 100) if budget else 0
+        roi       = round(((revenue - budget) / budget * 100), 1) if budget else 0
+        conv_rate = reserves / max(leads, 1)   # computed the SAME way as optimized, so they compare
         return {
             "label":               "Baseline (Traditional Marketing)",
             "total_spend":         budget,
@@ -105,18 +122,19 @@ class AnalyticsAgent:
             "projected_revenue":   revenue,
             "roi_pct":             roi,
             "cpl":                 b["baseline_cpl"],
-            "conversion_rate":     f"{b['baseline_conversion_rate']*100:.1f}%",
+            "conversion_rate":     f"{conv_rate*100:.1f}%",
             "cost_per_reservation":int(budget / max(reserves, 1)),
         }
 
     def _optimized_scenario(self, budget: int, leads: int, unit_price: int) -> dict:
         b         = BASELINE_ASSUMPTIONS
         ai        = AI_UPLIFT
+        lf        = self._luxury_factor(unit_price)
         visits    = int(leads * ai["lead_to_visit_rate"])
-        reserves  = int(visits * ai["visit_to_reservation_rate"])
-        sales     = int(reserves * ai["reservation_to_sale_rate"])
+        reserves  = int(visits * ai["visit_to_reservation_rate"] * lf)
+        sales     = int(reserves * ai["reservation_to_sale_rate"] * lf)
         revenue   = int(sales * unit_price * b["avg_commission_pct"])
-        roi       = ((revenue - budget) / budget * 100) if budget else 0
+        roi       = round(((revenue - budget) / budget * 100), 1) if budget else 0
         cpl       = int(budget / max(leads, 1))
         conv_rate = reserves / max(leads, 1)
         return {
@@ -135,12 +153,17 @@ class AnalyticsAgent:
 
     def _calculate_uplift(self, baseline: dict, optimized: dict) -> dict:
         def pct(a, b): return f"+{((a-b)/max(b,1)*100):.0f}%" if a >= b else f"{((a-b)/max(b,1)*100):.0f}%"
+        # ROI is itself a percentage and the baseline can be negative — taking a
+        # ratio of two ROIs (with a near-zero/negative divisor) manufactured the
+        # indefensible "+64,129%". Report ROI gain as a percentage-POINT delta.
+        b_roi, o_roi = baseline["roi_pct"], optimized["roi_pct"]
+        roi_uplift = f"+{o_roi - b_roi:,.0f} pts" if o_roi >= b_roi else f"{o_roi - b_roi:,.0f} pts"
         return {
             "leads_uplift":        pct(optimized["leads"],        baseline["leads"]),
             "visits_uplift":       pct(optimized["site_visits"],  baseline["site_visits"]),
             "reservations_uplift": pct(optimized["reservations"],  baseline["reservations"]),
             "revenue_uplift":      pct(optimized["projected_revenue"], baseline["projected_revenue"]),
-            "roi_uplift":          pct(optimized["roi_pct"],      baseline["roi_pct"]),
+            "roi_uplift":          roi_uplift,
             "cpl_improvement":     pct(baseline["cpl"],           optimized["cpl"]),
         }
 
@@ -188,9 +211,14 @@ class AnalyticsAgent:
             })
         return results
 
-    def _payback_weeks(self, budget: int, revenue: int, weeks: int) -> str:
+    # Commission revenue is realised at sale, spread across a luxury sales cycle
+    # (~12 months) — not over the 8 campaign weeks. Reporting payback in weeks
+    # produced an indefensible "1.2 weeks"; months is the honest unit.
+    SALES_CYCLE_MONTHS = 12
+
+    def _payback_period(self, budget: int, revenue: int) -> str:
         if revenue <= 0:
             return "N/A"
-        weekly_rev = revenue / weeks
-        payback    = budget / max(weekly_rev, 1)
-        return f"{payback:.1f} weeks"
+        monthly_rev = revenue / self.SALES_CYCLE_MONTHS
+        payback     = budget / max(monthly_rev, 1)
+        return f"{payback:.1f} months"

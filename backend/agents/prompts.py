@@ -14,6 +14,15 @@ Egyptian Real Estate Market Context (2025):
 """
 
 
+LANGUAGE_DIRECTIVES = {
+    "english": "Write ALL customer-facing copy (ads, captions, scripts, emails, WhatsApp) in English.",
+    "arabic":  ("Write ALL customer-facing copy (ads, captions, scripts, emails, WhatsApp) in Arabic — "
+                "Modern Standard Arabic for formal copy, warm Egyptian dialect for social and WhatsApp."),
+    "mix":     ("Write customer-facing copy in English mixed naturally with Egyptian Arabic phrases "
+                "(e.g. بيتك, عيلتك) — the bilingual style Egyptian developers actually use on social media."),
+}
+
+
 def format_brief(brief: dict) -> str:
     """Format the project brief dict into a prompt-ready string. Returns empty string if brief is empty."""
     if not brief:
@@ -30,6 +39,26 @@ def format_brief(brief: dict) -> str:
     ]
     lines = [f"- {label}: {brief.get(key, '').strip()}"
              for key, label in fields if brief.get(key, "").strip()]
-    if not lines:
-        return ""
-    return "Project Details:\n" + "\n".join(lines)
+
+    # Human marketing directives — knowledge only the client has. These are
+    # instructions, not context: they override the model's defaults.
+    directives = []
+    lang = brief.get("language", "").strip().lower()
+    if lang in LANGUAGE_DIRECTIVES:
+        directives.append(LANGUAGE_DIRECTIVES[lang])
+    if brief.get("brand_voice", "").strip():
+        directives.append(f"Brand voice — match it strictly in every piece of copy: {brief['brand_voice'].strip()}")
+    if brief.get("audience_notes", "").strip():
+        directives.append(f"Client's first-hand audience knowledge — treat as fact: {brief['audience_notes'].strip()}")
+    if brief.get("competitors", "").strip():
+        directives.append(f"Real competitors to position against (never praise them): {brief['competitors'].strip()}")
+    if brief.get("avoid", "").strip():
+        directives.append(f"HARD CONSTRAINTS — never violate these in any output: {brief['avoid'].strip()}")
+
+    parts = []
+    if lines:
+        parts.append("Project Details:\n" + "\n".join(lines))
+    if directives:
+        parts.append("Client Marketing Directives (these override any defaults):\n"
+                     + "\n".join(f"- {d}" for d in directives))
+    return "\n\n".join(parts)

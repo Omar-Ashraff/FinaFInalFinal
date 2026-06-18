@@ -88,6 +88,7 @@ class PipelineJob(Base):
     filename     = Column(String, nullable=True)
     weeks        = Column(Integer, default=8)
     result       = Column(Text, nullable=True)         # JSON-serialized result
+    result_original = Column(Text, nullable=True)      # pristine AI draft (set on first edit)
     error        = Column(String, nullable=True)
     created_at   = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)

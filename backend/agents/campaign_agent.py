@@ -15,6 +15,7 @@ import logging
 from typing import Any
 from anthropic import Anthropic
 from dotenv import load_dotenv
+from llm import get_llm_client
 from .prompts import format_brief
 
 load_dotenv()
@@ -30,8 +31,7 @@ class CampaignAgent:
     """Layer 4 - Campaign Planning & Automation."""
 
     def __init__(self):
-        api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        self.client = Anthropic(api_key=api_key) if api_key else None
+        self.client = get_llm_client()   # Anthropic > Gemini > None (rule-based)
 
     def run(self, strategies: list[dict], units: list[dict[str, Any]], weeks: int = 8, brief: dict | None = None) -> dict[str, Any]:
         prioritised  = self._prioritise_units(units)

@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import pathlib
+import threading
 import uuid
 import io
 from datetime import datetime
@@ -56,6 +57,7 @@ def _run_migrations():
             "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE pipeline_jobs ADD COLUMN name TEXT",
             "ALTER TABLE pipeline_jobs ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'",
+            "ALTER TABLE pipeline_jobs ADD COLUMN result_original TEXT",
         ]:
             try:
                 conn.execute(text(stmt))
@@ -111,6 +113,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173", "http://localhost:3000",
         "http://127.0.0.1:5173", "http://127.0.0.1:3000",
+        "http://localhost:4173", "http://127.0.0.1:4173",   # vite preview (prod build)
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -150,8 +153,10 @@ def health_detailed(current_user: User = Depends(require_admin)):
     except Exception as e:
         db_status = f"error: {e}"
 
-    # Anthropic API key presence (we don't make a live call to avoid cost)
-    api_key_configured = bool(os.getenv("ANTHROPIC_API_KEY", "").strip())
+    # LLM provider presence (we don't make a live call to avoid cost)
+    from llm import llm_provider_name
+    provider = llm_provider_name()
+    api_key_configured = provider != "rule-based"
 
     # Active / queued jobs in memory
     active_jobs   = sum(1 for j in jobs.values() if j["status"] in ("queued", "running"))
@@ -172,6 +177,7 @@ def health_detailed(current_user: User = Depends(require_admin)):
     return {
         "db":                db_status,
         "api_key":           "configured" if api_key_configured else "missing",
+        "llm_provider":      provider,
         "active_jobs":       active_jobs,
         "jobs_in_memory":    total_in_mem,
         "today_pipeline_runs": today_runs,
@@ -194,8 +200,31 @@ def _run_pipeline_bg(job_id: str, file_bytes: bytes, filename: str, weeks: int,
             "step_key": step_key, "step_message": message,
         })
 
+    # Optional human-in-the-loop: pause at checkpoints until the reviewer
+    # approves (or 30 min pass — a demo must never hang on a forgotten gate).
+    review_callback = None
+    if config.get("review_mode"):
+        review_event = threading.Event()
+        jobs[job_id]["_review_event"] = review_event
+
+        def review_callback(stage: str, payload: dict):
+            review_event.clear()
+            jobs[job_id].pop("_review_edits", None)
+            jobs[job_id].update({
+                "status": "awaiting_review",
+                "review": {"stage": stage, "data": payload},
+                "step_message": ("Checkpoint: review the buyer segments, then approve to continue."
+                                 if stage == "personas" else
+                                 "Checkpoint: review the budget split, then approve to continue."),
+            })
+            review_event.wait(timeout=1800)
+            edits = jobs[job_id].pop("_review_edits", None)
+            jobs[job_id].update({"status": "running", "review": None})
+            return edits
+
     try:
-        result = Orchestrator().run(file_bytes, filename, weeks, on_status, config)
+        result = Orchestrator().run(file_bytes, filename, weeks, on_status, config,
+                                    review_callback=review_callback)
         jobs[job_id].update({
             "status": "completed", "current_step": len(STEPS) - 1,
             "step_message": "All agents completed. PDF report ready.",
@@ -304,6 +333,7 @@ def pipeline_status(job_id: str, db: Session = Depends(get_db)):
             "current_step": j["current_step"], "step_key": j.get("step_key", ""),
             "step_message": j.get("step_message", ""), "total_steps": len(STEPS),
             "message": j.get("message", ""),
+            "review": j.get("review"),
         }
     db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
     if not db_job:
@@ -313,7 +343,34 @@ def pipeline_status(job_id: str, db: Session = Depends(get_db)):
         "current_step": db_job.current_step, "step_key": db_job.step_key or "",
         "step_message": db_job.step_message or "", "total_steps": len(STEPS),
         "message": db_job.error or "",
+        "review": None,
     }
+
+
+class ReviewApproval(BaseModel):
+    personas: list | None = None   # per-index partial edits (None = unchanged)
+    budgets:  list | None = None   # per-index {channel: amount} overrides
+
+
+@app.post("/pipeline/review/{job_id}")
+def pipeline_review_approve(job_id: str, body: ReviewApproval):
+    """Approve the current checkpoint (optionally with inline edits) and resume."""
+    j = jobs.get(job_id)
+    if not j:
+        raise HTTPException(status_code=404, detail="Job not found or not running")
+    if j.get("status") != "awaiting_review":
+        raise HTTPException(status_code=400, detail="Job is not waiting for review")
+    event = j.get("_review_event")
+    if event is None:
+        raise HTTPException(status_code=400, detail="Job has no active checkpoint")
+    edits = {}
+    if body.personas:
+        edits["personas"] = body.personas
+    if body.budgets:
+        edits["budgets"] = body.budgets
+    j["_review_edits"] = edits or None
+    event.set()
+    return {"ok": True}
 
 
 def _can_view_job(user: Optional[User], db_job: Optional[PipelineJob], db: Session) -> bool:
@@ -337,9 +394,27 @@ def _can_view_job(user: Optional[User], db_job: Optional[PipelineJob], db: Sessi
     return db_job.company_id == user.company_id and db_job.visibility == "company"
 
 
+def _ensure_sim_payload(result):
+    """Backfill derived sections for runs that predate them (no LLM calls)."""
+    if isinstance(result, dict):
+        if "sim_payload" not in result:
+            from sim_builder import build_sim_payload
+            result["sim_payload"] = build_sim_payload(result)
+        if "insights" not in result:
+            from agents import InsightsAgent
+            agent = InsightsAgent()
+            agent.client = None   # backfill must stay instant — facts only, no narrative
+            result["insights"] = agent.run(None, result.get("clusters"),
+                                           result.get("strategies"),
+                                           analytics=result.get("analytics"),
+                                           lead_scores=result.get("lead_scores"))
+    return result
+
+
 @app.get("/pipeline/result/{job_id}")
 def pipeline_result(
     job_id: str,
+    original: bool = False,
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: Session = Depends(get_db),
 ):
@@ -347,17 +422,119 @@ def pipeline_result(
     if not _can_view_job(current_user, db_job, db):
         raise HTTPException(status_code=403, detail="You don't have access to this run")
 
-    if job_id in jobs:
+    if not original and job_id in jobs:
         j = jobs[job_id]
         if j["status"] != "completed":
             raise HTTPException(status_code=400, detail=f"Job not complete: {j['status']}")
-        return j["result"]
+        return _ensure_sim_payload(j["result"])
 
     if not db_job:
         raise HTTPException(status_code=404, detail="Job not found")
     if db_job.status != "completed":
         raise HTTPException(status_code=400, detail=f"Job not complete: {db_job.status}")
-    return json.loads(db_job.result)
+    raw = (db_job.result_original or db_job.result) if original else db_job.result
+    return _ensure_sim_payload(json.loads(raw))
+
+
+class ResultPatchRequest(BaseModel):
+    result: dict
+
+
+MAX_RESULT_BYTES = 10 * 1024 * 1024
+
+
+@app.patch("/pipeline/result/{job_id}")
+def patch_pipeline_result(
+    job_id: str,
+    body: ResultPatchRequest,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    """Persist user edits to a completed run. The first edit snapshots the
+    pristine AI draft into result_original so it stays revertable."""
+    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+    if not _can_view_job(current_user, db_job, db):
+        raise HTTPException(status_code=403, detail="You don't have access to this run")
+    raw = json.dumps(body.result)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise HTTPException(status_code=413, detail="Edited result too large.")
+    if not db_job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if db_job.status != "completed":
+        raise HTTPException(status_code=400, detail=f"Job not complete: {db_job.status}")
+    if db_job.result_original is None and db_job.result:
+        db_job.result_original = db_job.result
+    db_job.result = raw
+    db.commit()
+    if job_id in jobs and jobs[job_id].get("status") == "completed":
+        jobs[job_id]["result"] = body.result        # keep memory cache consistent
+    return {"ok": True}
+
+
+# ── Copy-only regeneration ─────────────────────────────────────────────────────
+
+class RegenerateRequest(BaseModel):
+    project_brief: dict = {}
+
+
+def _run_regenerate_bg(job_id: str, brief: dict):
+    from database import SessionLocal
+    from regenerate import regenerate_copy, REGEN_STEPS
+    key = f"regen:{job_id}"
+
+    def on_status(step, msg):
+        jobs[key].update({"status": "running",
+                          "current_step": REGEN_STEPS.index(step) if step in REGEN_STEPS else 0,
+                          "step_key": step, "step_message": msg})
+
+    db = SessionLocal()
+    try:
+        db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+        result = json.loads(db_job.result)
+        new_result = regenerate_copy(result, brief=brief, notify=on_status)
+        if db_job.result_original is None and db_job.result:
+            db_job.result_original = db_job.result
+        db_job.result = json.dumps(new_result)
+        db.commit()
+        if job_id in jobs and jobs[job_id].get("status") == "completed":
+            jobs[job_id]["result"] = new_result
+        jobs[key].update({"status": "completed", "current_step": len(REGEN_STEPS) - 1,
+                          "step_message": "Copy regenerated."})
+    except Exception as e:
+        jobs[key].update({"status": "failed", "message": str(e)})
+    finally:
+        db.close()
+
+
+@app.post("/pipeline/regenerate/{job_id}")
+def pipeline_regenerate(
+    job_id: str,
+    body: RegenerateRequest,
+    background_tasks: BackgroundTasks,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    """Re-run only the copy/persona LLM steps against existing segments —
+    budgets (incl. user overrides), lead scores, calendar, analytics are kept."""
+    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+    if not _can_view_job(current_user, db_job, db):
+        raise HTTPException(status_code=403, detail="You don't have access to this run")
+    if not db_job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if db_job.status != "completed":
+        raise HTTPException(status_code=400, detail=f"Job not complete: {db_job.status}")
+    jobs[f"regen:{job_id}"] = {"status": "queued", "current_step": -1,
+                               "step_key": "", "step_message": "Regeneration queued."}
+    background_tasks.add_task(_run_regenerate_bg, job_id, body.project_brief)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/pipeline/regenerate/status/{job_id}")
+def pipeline_regenerate_status(job_id: str):
+    j = jobs.get(f"regen:{job_id}")
+    if not j:
+        raise HTTPException(status_code=404, detail="No regeneration in progress for this job")
+    return {"job_id": job_id, **{k: v for k, v in j.items() if not k.startswith("_")}, "total_steps": 4}
 
 
 @app.get("/pipeline/history")
@@ -468,6 +645,7 @@ async def ws_pipeline(websocket: WebSocket, job_id: str):
                     "step_message": j.get("step_message", ""),
                     "total_steps":  len(STEPS),
                     "message":      j.get("message", ""),
+                    "review":       j.get("review"),
                 })
                 if j["status"] in ("completed", "failed"):
                     break
@@ -559,15 +737,18 @@ def chat_endpoint(
     db: Session = Depends(get_db),
 ):
     check_limit("chat", request, current_user.id if current_user else None)
-    from anthropic import Anthropic
-    api_key = body.api_key or os.getenv("ANTHROPIC_API_KEY", "")
-    if not api_key:
+    from llm import get_llm_client
+    if body.api_key:
+        from anthropic import Anthropic
+        client = Anthropic(api_key=body.api_key)
+    else:
+        client = get_llm_client()
+    if client is None:
         raise HTTPException(
             status_code=400,
-            detail="No API key provided. Enter your Claude API key in the settings panel.",
+            detail="No LLM configured. Set ANTHROPIC_API_KEY, GROQ_API_KEY or GEMINI_API_KEY in backend/.env, or enter a Claude key in the settings panel.",
         )
 
-    client    = Anthropic(api_key=api_key)
     ctx       = body.context
     personas  = ctx.get("personas", [])
     analytics = ctx.get("analytics", {})

@@ -16,6 +16,7 @@ import logging
 from typing import Any
 from anthropic import Anthropic
 from dotenv import load_dotenv
+from llm import get_llm_client
 from .prompts import EGYPTIAN_CONTEXT, format_brief
 
 load_dotenv()
@@ -82,8 +83,7 @@ class ResearchAgent:
     """Layer 5 - Market Intelligence & Research."""
 
     def __init__(self):
-        api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        self.client = Anthropic(api_key=api_key) if api_key else None
+        self.client = get_llm_client()   # Anthropic > Gemini > None (rule-based)
 
     def run(self, strategies: list[dict[str, Any]], brief: dict | None = None) -> list[dict[str, Any]]:
         return [self._enrich(strategy, brief) for strategy in strategies]
@@ -111,22 +111,32 @@ class ResearchAgent:
         }
 
     def _competitor_analysis(self, location: str, strategy: dict) -> list[dict]:
-        db       = COMPETITOR_DB.get(location, COMPETITOR_DB["Cairo"])
-        our_psm  = strategy.get("market_research", {}).get("avg_price_psm", 15_000)
-        results  = []
+        db = COMPETITOR_DB.get(location, COMPETITOR_DB["Cairo"])
+        our_psm = (strategy.get("actual_price_psm")
+                   or strategy.get("market_research", {}).get("avg_price_psm", 0) or 0)
+        results = []
         for name, data in db.items():
-            diff = ((our_psm - data["avg_psm"]) / data["avg_psm"]) * 100
-            positioning = "Cheaper" if diff < -5 else "More expensive" if diff > 5 else "Similar pricing"
-            results.append({
-                "competitor":   name,
-                "their_psm":    data["avg_psm"],
-                "our_psm":      our_psm,
-                "pricing_gap":  f"{diff:+.0f}%",
-                "positioning":  positioning,
+            entry = {
+                "competitor":     name,
                 "their_strength": data["strength"],
                 "their_weakness": data["weakness"],
-            })
-        return sorted(results, key=lambda x: abs(x["their_psm"] - our_psm))
+            }
+            # Only show a numeric price gap when our data is on the SAME scale as the
+            # market reference. A cross-scale comparison (e.g. synthetic-inflated
+            # EGP/sqm vs the reference) would produce a meaningless "-90% cheaper" —
+            # so suppress the number rather than present a fabricated gap.
+            their = data["avg_psm"]
+            if our_psm and 0.3 <= (their / our_psm) <= 3.5:
+                gap = ((their - our_psm) / our_psm) * 100
+                entry["their_psm"]   = their
+                entry["our_psm"]     = int(our_psm)
+                entry["pricing_gap"] = f"{gap:+.0f}%"
+                entry["positioning"] = ("They're cheaper" if gap < -5
+                                        else "They're pricier" if gap > 5 else "Similar pricing")
+            else:
+                entry["positioning"] = "Qualitative comparison"
+            results.append(entry)
+        return results
 
     def _channel_benchmarks(self, channels: list) -> list[dict]:
         results = []
@@ -147,11 +157,12 @@ class ResearchAgent:
 {EGYPTIAN_CONTEXT}
 Persona: {strategy.get('persona_name')}
 Location: {strategy.get('market_research', {}).get('location', 'Cairo')}
-Demand trend: {strategy.get('market_research', {}).get('demand_trend', 'Growing')}
-Top competitor: {top_comp.get('competitor', 'N/A')} at {top_comp.get('their_psm', 0):,} EGP/sqm ({top_comp.get('pricing_gap', '')})
-Our avg PSM: {strategy.get('market_research', {}).get('avg_price_psm', 0):,} EGP
+Inventory signal: {strategy.get('market_research', {}).get('demand_trend', 'mixed')}
+Top competitor: {top_comp.get('competitor', 'N/A')} — strength: {top_comp.get('their_strength', 'N/A')}; weakness we can exploit: {top_comp.get('their_weakness', 'N/A')}
+Our segment avg price/sqm: {strategy.get('market_research', {}).get('avg_price_psm', 0):,} EGP
 
-Write exactly 3 sentences: (1) market opportunity, (2) competitive positioning, (3) recommended focus.
+Write exactly 3 sentences grounded ONLY in the facts above (do not invent growth %, prices, or sales figures):
+(1) the market opportunity for this segment, (2) competitive positioning vs the named competitor, (3) recommended focus.
 Return ONLY the narrative text, no JSON."""
         try:
             response = self.client.messages.create(
@@ -166,8 +177,8 @@ Return ONLY the narrative text, no JSON."""
     def _rule_narrative(self, persona, location, competitors) -> str:
         top = competitors[0] if competitors else {}
         return (
-            f"The {location} real estate market is experiencing strong demand growth, "
-            f"creating a favourable entry window for well-positioned inventory. "
+            f"The {location} market has live, addressable inventory that rewards "
+            f"well-targeted campaigns over broad spend. "
             f"Against the leading competitor {top.get('competitor','in the market')}, "
             f"our offering presents a clear {top.get('positioning','competitive').lower()} value proposition "
             f"with differentiated strengths: {top.get('their_weakness','limited by their constraints')}. "

@@ -13,6 +13,7 @@ import logging
 from typing import Any
 from anthropic import Anthropic
 from dotenv import load_dotenv
+from llm import get_llm_client, extract_json
 from .prompts import EGYPTIAN_CONTEXT, format_brief
 
 load_dotenv()
@@ -59,11 +60,27 @@ class PersonaAgent:
     """Layer 2 - Buyer Persona Generation."""
 
     def __init__(self):
-        api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        self.client = Anthropic(api_key=api_key) if api_key else None
+        self.client = get_llm_client()   # Anthropic > Gemini > None (rule-based)
 
     def run(self, clusters: list[dict[str, Any]], brief: dict | None = None) -> list[dict[str, Any]]:
-        return [self._generate_persona(cluster, brief) for cluster in clusters]
+        return self._dedupe_names([self._generate_persona(cluster, brief) for cluster in clusters])
+
+    @staticmethod
+    def _dedupe_names(personas: list[dict]) -> list[dict]:
+        """Each persona comes from an isolated LLM call, so similar clusters can
+        get identical names — which breaks persona-keyed tabs, CSV grouping and
+        the ad-library edit sync. Suffix repeats with roman numerals."""
+        ROMAN = ["", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+        seen: dict[str, int] = {}
+        for p in personas:
+            name = p.get("name") or "Buyer Persona"
+            # normalize so "High-Net-Worth Cairo" and "High Net Worth Cairo" collide
+            key = "".join(ch for ch in name.lower() if ch.isalnum())
+            n = seen.get(key, 0)
+            seen[key] = n + 1
+            if n:
+                p["name"] = f"{name} {ROMAN[min(n, len(ROMAN) - 1)]}"
+        return personas
 
     # ── private ───────────────────────────────────────────────────────────────
 
@@ -71,7 +88,10 @@ class PersonaAgent:
         label    = cluster.get("label", "Unknown")
         centroid = cluster.get("centroid", {})
         n_units  = cluster.get("unit_count", 0)
-        locs     = cluster.get("locations", {})
+        # The location histogram is stored on the centroid (clustering_agent
+        # _compute_centroid), NOT on the cluster root — reading the wrong key
+        # silently defaulted every persona to "Cairo", even for North-Coast clusters.
+        locs     = centroid.get("locations") or cluster.get("locations") or {}
         top_loc  = max(locs, key=locs.get) if locs else "Cairo"
 
         base     = PERSONA_TYPES.get(label, {"name": label or "General Buyer", "age": "25–55", "income": "Varied"})
@@ -91,15 +111,21 @@ Cluster stats:
 - Units in cluster: {n_units}
 - Average price: {centroid.get('avg_price', 0):,.0f} EGP
 - Average area: {centroid.get('avg_area', 0):.0f} sqm
-- Average price/sqm: {centroid.get('avg_price_psm', 0):,.0f} EGP
+- Average price/sqm: {(centroid.get('median_price_per_sqm') or centroid.get('avg_price_per_sqm', 0)):,.0f} EGP
 - Primary location: {top_loc}
-- North Coast fraction: {centroid.get('coast_fraction', 0):.0%}
+- North Coast fraction: {centroid.get('avg_is_north_coast', 0):.0%}
 - Average discount: {centroid.get('avg_discount', 0):.1f}%
 {f"{chr(10)}{brief_str}" if brief_str else ""}
 {EGYPTIAN_CONTEXT}
+Rules:
+- "name" is a segment archetype of 2-4 words (e.g. "Ultra-Premium Cairo Investor"), NEVER a person's name.
+- "messaging_angle" is ONE sentence written TO the buyer, like an ad headline they would read
+  (e.g. "Own a rare piece of Cairo's most exclusive skyline.") — never advice about how to market.
+- "budget_range" uses digits in the form "10,000,000 - 50,000,000 EGP".
+
 Return ONLY valid JSON with these exact keys:
 {{
-  "name": "persona name",
+  "name": "segment archetype name",
   "age_range": "age range",
   "income_level": "income level",
   "description": "2-sentence description of this buyer",
@@ -117,12 +143,21 @@ Return ONLY valid JSON with these exact keys:
                 messages=[{"role": "user", "content": prompt}],
             )
             text = response.content[0].text.strip()
-            match = re.search(r'\{.*\}', text, re.DOTALL)
-            if match:
-                data = json.loads(match.group())
+            data = extract_json(text)
+            if data:
                 data["cluster_id"]    = cluster["id"]
                 data["cluster_label"] = label
                 data["unit_count"]    = n_units
+                # numeric cluster facts must survive the LLM hop — downstream
+                # revenue scoring, budget estimation, analytics and research
+                # pricing comparisons depend on them
+                data["avg_unit_price"] = centroid.get("avg_price", 0)
+                data["avg_price_per_sqm"] = (centroid.get("median_price_per_sqm")
+                                             or centroid.get("avg_price_per_sqm", 0))
+                data["primary_location"]   = top_loc
+                data["avg_days_on_market"] = centroid.get("avg_days_on_market", 0)
+                data["stale_share"]        = centroid.get("stale_share", 0)
+                data["pct_ready_to_move"]  = centroid.get("pct_ready_to_move", 0)
                 return data
         except Exception as e:
             logger.error(f"[PersonaAgent] Claude API error for cluster '{label}': {e}")
@@ -131,7 +166,7 @@ Return ONLY valid JSON with these exact keys:
 
     def _rule_persona(self, cluster, label, centroid, n_units, top_loc, base, channels):
         avg_price = centroid.get("avg_price", 0)
-        avg_psm   = centroid.get("avg_price_psm", 0)
+        avg_psm   = (centroid.get("median_price_per_sqm") or centroid.get("avg_price_per_sqm", 0))
 
         descriptions = {
             "Luxury Buyers":        "Affluent buyers seeking premium coastal properties as second homes or lifestyle investments. Prioritise exclusivity, sea views, and resort-style amenities.",
@@ -190,10 +225,16 @@ Return ONLY valid JSON with these exact keys:
             "income_level":      base["income"],
             "unit_count":        n_units,
             "avg_unit_price":    avg_price,
+            "avg_price_per_sqm": (centroid.get("median_price_per_sqm")
+                                  or centroid.get("avg_price_per_sqm", 0) or avg_psm),
             "description":       descriptions.get(name, f"Real estate buyers in the {label} segment seeking quality properties in {top_loc}."),
             "motivations":       motivations_map.get(name, ["Value for money", "Location", "Quality"]),
             "pain_points":       ["High prices without clear value", "Lack of transparent information"],
             "preferred_channels":channels,
             "messaging_angle":   f"Tailored proposition for {name} in {top_loc}",
             "budget_range":      budget_range,
+            "primary_location":  top_loc,
+            "avg_days_on_market":centroid.get("avg_days_on_market", 0),
+            "stale_share":       centroid.get("stale_share", 0),
+            "pct_ready_to_move": centroid.get("pct_ready_to_move", 0),
         }
