@@ -8,6 +8,15 @@ feedback loop, and the resilience model.
 
 ---
 
+> **Update — merged build (June 2026).** The 11-stage flow below is unchanged, with
+> these additions: ingestion now computes a **portfolio summary and drops already-sold
+> units** (markets available stock only); an **InsightsAgent** runs after analytics to
+> mine data-grounded findings; the orchestrator accepts an optional **`review_callback`**
+> for two human checkpoints (personas, budgets); every result now carries
+> **`insights`**, **`portfolio`**, and a **`sim_payload`** (for the NetLogo sim); and all
+> LLM calls go through the provider-agnostic `llm.py` (Anthropic → Groq → Gemini →
+> rule-based). Copy can be re-generated post-run via `regenerate.py`.
+
 ## 0. Entry point and execution model
 
 ```
