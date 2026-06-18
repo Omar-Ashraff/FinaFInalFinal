@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MARKESTATE NetLogo bridge</title>
+<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{width:100%;height:100%;border:0;display:block}</style>
+</head>
+<body>
+<iframe id="nl" src="market-sandbox.html?disableWorkInProgress" title="NetLogo Web"></iframe>
+<script>
+// Bridge between the React app (parent) and NetLogo Web (inner iframe).
+// App protocol  -> engine:  {type:'init', payload, totalLeads, spawnRate}
+//                           {type:'set', name, value} | {type:'command', code}
+// Engine -> app:            {type:'ready'} {type:'initialized', channels, segments}
+//                           {type:'metrics', absorbed, cpr, wasted, spawned, reservations, ticks}
+(function () {
+  var inner = document.getElementById('nl')
+  var queue = []
+  var ready = false
+  var lastInit = null
+
+  function engine() { return inner.contentWindow }
+
+  function run(code) {
+    engine().postMessage({ type: 'nlw-run-code', code: code }, '*')
+  }
+
+  function nlList(xs) {
+    return '[ ' + xs.map(function (x) {
+      if (typeof x === 'string') return '"' + String(x).replace(/"/g, '\\"') + '"'
+      if (Array.isArray(x)) return nlList(x)
+      return Number.isFinite(x) ? x : 0
+    }).join(' ') + ' ]'
+  }
+
+  function handle(msg) {
+    if (!msg || !msg.type) return
+    if (msg.type === 'init') {
+      lastInit = msg
+      var p = msg.payload || {}
+      var names = Object.keys(p.channels || {})
+      if (!names.length) return
+      var budgets = names.map(function (n) { return p.channels[n] || 0 })
+      var segs = p.segments || []
+      // benchmark CPL per channel: budget-weighted across the segments using it
+      var cpls = names.map(function (n) {
+        var num = 0, den = 0
+        segs.forEach(function (s) {
+          var amt = (s.channels || {})[n] || 0
+          num += amt * (s.avg_cpl || 1000); den += amt
+        })
+        return Math.max(1, Math.round(den ? num / den : 800))
+      })
+      // affinity [channel][segment] from the real plan's budget mix
+      var aff = names.map(function (n) {
+        var col = segs.map(function (s) { return ((s.channels || {})[n] || 0) })
+        var t = col.reduce(function (a, b) { return a + b }, 0) || 1
+        return col.map(function (v) { return +(v / t).toFixed(4) })
+      })
+      run('set channel-names ' + nlList(names) +
+          ' set channel-budgets ' + nlList(budgets) +
+          ' set channel-cpls ' + nlList(cpls))
+      run('set segment-names ' + nlList(segs.map(function (s) { return s.name })) +
+          ' set segment-units ' + nlList(segs.map(function (s) { return Math.max(1, s.unit_count || 1) })) +
+          ' set segment-weights ' + nlList(segs.map(function (s) { return s.priority_weight || 0 })))
+      run('set affinity ' + nlList(aff))
+      run('set total-leads ' + (msg.totalLeads || 400) + ' set spawn-per-tick ' + (msg.spawnRate || 4))
+      if (p.assumptions && p.assumptions.base_conversion_rate) {
+        run('set base-conversion-rate ' + Math.max(1, Math.round(p.assumptions.base_conversion_rate * 100)))
+      }
+      run('setup')
+      parent.postMessage({ type: 'initialized', channels: names,
+                           segments: segs.map(function (s) { return s.name }) }, '*')
+    } else if (msg.type === 'set') {
+      var v = typeof msg.value === 'string' ? '"' + msg.value + '"' : msg.value
+      run('set ' + msg.name + ' ' + v)
+    } else if (msg.type === 'command') {
+      run(msg.code)
+    }
+  }
+
+  // Wait for the engine to compile the baked-in model, then open for business.
+  var sessionLogged = false
+  var poll = setInterval(function () {
+    var s
+    try { s = engine().session } catch (e) { s = null }
+    if (s) {
+      clearInterval(poll)
+      if (!sessionLogged) {
+        sessionLogged = true
+        console.log('NetLogo Web session object (API discovery):', s)
+      }
+      ready = true
+      parent.postMessage({ type: 'ready' }, '*')
+      queue.splice(0).forEach(handle)
+      setInterval(requestMetrics, 600)
+    }
+  }, 250)
+
+  var METRIC_REPORTERS = ['absorbed-pct', 'cost-per-reservation', 'wasted-rate',
+                          'spawned', 'reservations', 'ticks',
+                          'shift-pct', 'shift-from', 'shift-to', 'targeting-mode']
+  function requestMetrics() {
+    engine().postMessage({
+      type: 'nlw-query', sourceInfo: 'markestate-metrics',
+      queries: METRIC_REPORTERS.map(function (r) { return { type: 'reporter', code: r } })
+    }, '*')
+  }
+
+  window.addEventListener('message', function (e) {
+    var d = e.data
+    if (!d) return
+    if (e.source === parent || e.source === window.parent) {
+      ready ? handle(d) : queue.push(d)
+      return
+    }
+    if (d.type === 'nlw-query-response' && d.sourceInfo === 'markestate-metrics') {
+      var vals = (d.results || []).map(function (r) {
+        return (r && r.success) ? r.value : null
+      })
+      var num = function (v) { return v == null ? null : +v }
+      parent.postMessage({ type: 'metrics',
+        absorbed: num(vals[0]), cpr: num(vals[1]), wasted: num(vals[2]),
+        spawned: num(vals[3]), reservations: num(vals[4]), ticks: num(vals[5]),
+        shiftPct: num(vals[6]), shiftFrom: vals[7], shiftTo: vals[8],
+        mode: vals[9] }, '*')
+    }
+  })
+})()
+</script>
+</body>
+</html>

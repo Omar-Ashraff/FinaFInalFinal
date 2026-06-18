@@ -1,9 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import styles from './Demo.module.css'
-import { runPipeline, getPipelineResult, getPipelineHistory, checkHealth, downloadReport } from '../api'
+import { runPipeline, getPipelineResult, getPipelineHistory, checkHealth, downloadReport, fetchReportBlob, regenerateCopy, getRegenerateStatus, approveReview } from '../api'
 import { SAMPLE_RESULT, exportToCSV } from '../sampleData'
 import ChatPanel from './ChatPanel'
-import { useToast } from './Toast'
+import EditableText from './EditableText'
+import useResultEditor from '../hooks/useResultEditor'
+import { buildCopyRows, buildTargetingRows, buildBudgetRows } from '../exporters'
+import JSZip from 'jszip'
 
 const WS_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/^http/, 'ws')
 
@@ -32,7 +35,6 @@ export default function Demo({
   error, setError,
   backendStatus, setBackendStatus,
   weeks, setWeeks,
-  runName = '', setRunName = () => {},
   inspectedStep, setInspectedStep,
   pollRef,
   agentConfig = {},
@@ -42,10 +44,11 @@ export default function Demo({
   baselineLabel = '',
   setBaselineLabel = () => {},
 }) {
-  const toast = useToast()
   const [downloading,  setDownloading]  = React.useState(false)
   const [history,      setHistory]      = useState([])
   const [historyOpen,  setHistoryOpen]  = useState(false)
+  const [review,       setReview]       = useState(null)   // {stage, data} when a checkpoint is open
+  const [approving,    setApproving]    = useState(false)
   const fileInputRef = useRef(null)
 
   const refreshHistory = useCallback(() => {
@@ -85,6 +88,11 @@ export default function Demo({
       if (data.step_key && data.step_message) {
         setStepMessages(prev => ({ ...prev, [data.step_key]: data.step_message }))
       }
+      if (data.status === 'awaiting_review' && data.review) {
+        setReview(prev => (prev && prev.stage === data.review.stage ? prev : data.review))
+      } else if (data.status === 'running') {
+        setReview(null)
+      }
       if (data.status === 'completed') {
         ws.close()
         try {
@@ -114,7 +122,7 @@ export default function Demo({
     setStatus('uploading'); setError(null); setResult(null)
     setCurrentStepIdx(-1); setStepMessages({}); setInspectedStep(null)
     try {
-      const { job_id } = await runPipeline(file, weeks, agentConfig, runName)
+      const { job_id } = await runPipeline(file, weeks, agentConfig)
       setJobId(job_id)
       setStatus('running')
       startWebSocket(job_id)
@@ -128,8 +136,20 @@ export default function Demo({
     if (pollRef.current?.close) pollRef.current.close()
     setFile(null); setJobId(null); setStatus('idle')
     setCurrentStepIdx(-1); setStepMessages({}); setResult(null); setError(null)
-    setInspectedStep(null)
+    setInspectedStep(null); setReview(null); setApproving(false)
     if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const handleApprove = async (edits) => {
+    setApproving(true)
+    try {
+      await approveReview(jobId, edits)
+      setReview(null)
+    } catch (err) {
+      setError(`Checkpoint approval failed: ${err.message}`)
+    } finally {
+      setApproving(false)
+    }
   }
 
   const handleSampleDemo = () => {
@@ -166,9 +186,37 @@ export default function Demo({
         <div className={styles.tag}>Live Pipeline</div>
         <h2 className={styles.title}>RUN THE <span className={styles.accent}>PIPELINE</span></h2>
         <p className={styles.subtitle}>
-          Upload your real estate CSV and watch all {STEPS.length} agents process it:
+          Upload your real estate CSV and watch all 5 agents process it:
           from raw data to buyer personas, market research, and a full campaign plan.
         </p>
+
+        {/* Guided journey — answers "what do I do?" at a glance */}
+        <div style={{ display: 'flex', gap: 0, alignItems: 'stretch', margin: '18px 0 24px', flexWrap: 'wrap' }}>
+          {[
+            { n: 1, title: 'Upload your units file', sub: '.csv or .xlsx', done: !!file || isDone, active: !file && !isDone },
+            { n: 2, title: 'Run the AI pipeline', sub: '~1 min', done: isDone, active: !!file && !isDone },
+            { n: 3, title: 'Review & edit the plan', sub: 'every text and number is editable', done: false, active: isDone },
+            { n: 4, title: 'Export & simulate', sub: 'PDF, CSVs, NetLogo sandbox', done: false, active: false },
+          ].map((s, i, arr) => (
+            <div key={s.n} style={{ display: 'flex', alignItems: 'center', flex: '1 1 200px',
+                                    animation: `riseIn 0.5s cubic-bezier(0.22,1,0.36,1) ${0.08 + i * 0.09}s both` }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, flex: 1,
+                            background: s.active ? 'var(--accent-dim)' : 'var(--bg-card)',
+                            border: `1px solid ${s.active ? 'var(--accent)' : 'var(--border)'}` }}>
+                <div style={{ width: 26, height: 26, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                              fontSize: 13, fontWeight: 800, color: '#fff',
+                              background: s.done ? 'var(--accent)' : s.active ? 'var(--accent)' : 'var(--border-strong, #999)' }}>
+                  {s.done ? '✓' : s.n}
+                </div>
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: s.active ? 'var(--text-primary)' : 'var(--text-secondary)' }}>{s.title}</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{s.sub}</div>
+                </div>
+              </div>
+              {i < arr.length - 1 && <div style={{ width: 18, textAlign: 'center', color: 'var(--text-muted)', flexShrink: 0 }}>→</div>}
+            </div>
+          ))}
+        </div>
 
         <div className={styles.healthRow}>
           <button className={styles.healthBtn} onClick={pingBackend}>Check Backend</button>
@@ -187,28 +235,6 @@ export default function Demo({
 
         <div className={styles.twoCol}>
           <div>
-            <div style={{ marginBottom: 16 }}>
-              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 6 }}>
-                Run Name
-              </div>
-              <input
-                type="text"
-                placeholder="e.g. New Cairo Q2 Campaign"
-                value={runName}
-                onChange={e => setRunName(e.target.value)}
-                disabled={isRunning}
-                maxLength={80}
-                style={{
-                  width: '100%', boxSizing: 'border-box',
-                  background: 'var(--bg)', border: '1px solid var(--border)',
-                  borderRadius: 3, padding: '9px 12px',
-                  fontSize: 13, color: 'var(--text-primary)',
-                  fontFamily: 'inherit', outline: 'none',
-                  opacity: isRunning ? 0.5 : 1,
-                }}
-              />
-            </div>
-
             <div
               className={`${styles.dropZone} ${file ? styles.dropZoneHasFile : ''}`}
               onDrop={handleDrop}
@@ -245,6 +271,27 @@ export default function Demo({
               ))}
             </div>
 
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, margin: '4px 0 16px', cursor: 'pointer',
+                            background: agentConfig.review_mode ? 'var(--accent-dim)' : 'var(--bg-card)',
+                            border: `1px solid ${agentConfig.review_mode ? 'var(--gold)' : 'var(--border)'}`,
+                            borderRadius: 10, padding: '12px 14px', transition: 'all 0.2s' }}>
+              <input
+                type="checkbox"
+                checked={!!agentConfig.review_mode}
+                onChange={e => setAgentConfig(prev => ({ ...prev, review_mode: e.target.checked }))}
+                style={{ marginTop: 2, accentColor: 'var(--gold)' }}
+              />
+              <span>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)', display: 'block' }}>
+                  ⏸ Approval checkpoints
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  The pipeline pauses twice for your sign-off: after the buyer segments are identified, and after
+                  the budget split — you can edit both before the AI builds on them.
+                </span>
+              </span>
+            </label>
+
             <div className={styles.controls}>
               <button className={styles.btnPrimary}
                 onClick={isDone ? handleReset : handleRun}
@@ -270,7 +317,7 @@ export default function Demo({
                 onClick={async () => {
                   setDownloading(true)
                   try { await downloadReport(jobId) }
-                  catch(e) { toast.error('PDF download failed: ' + e.message) }
+                  catch(e) { alert('PDF download failed: ' + e.message) }
                   finally { setDownloading(false) }
                 }}
                 disabled={downloading}
@@ -306,6 +353,14 @@ export default function Demo({
           </div>
 
           <div className={styles.steps}>
+            {review && isRunning && (
+              <CheckpointGate
+                key={review.stage}
+                review={review}
+                onApprove={handleApprove}
+                approving={approving}
+              />
+            )}
             {isDone && (
               <div className={styles.stepsHint}>Click any step to inspect its output</div>
             )}
@@ -359,6 +414,9 @@ export default function Demo({
         {isDone && result && (
           <Results
             result={result}
+            setResult={setResult}
+            jobId={jobId !== 'sample-demo' ? jobId : null}
+            agentConfig={agentConfig}
             weeks={weeks}
             baselineResult={baselineResult}
             onSaveBaseline={() => {
@@ -387,13 +445,10 @@ export default function Demo({
                 {history.map(h => (
                   <div key={h.job_id} className={styles.historyItem}>
                     <div className={styles.historyMeta}>
-                      <span className={styles.historyTs} style={{ fontWeight: h.name ? 700 : 400, color: h.name ? 'var(--text-primary)' : undefined }}>
-                        {h.name || (h.created_at ? new Date(h.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : h.job_id)}
+                      <span className={styles.historyTs}>
+                        {h.created_at ? new Date(h.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : h.job_id}
                       </span>
-                      <span className={styles.historySegs}>
-                        {h.name && h.created_at ? new Date(h.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}
-                        {h.filename || 'pipeline'} · {h.weeks}w
-                      </span>
+                      <span className={styles.historySegs}>{h.filename || 'pipeline'} · {h.weeks}w</span>
                     </div>
                     <button
                       className={styles.historyRestore}
@@ -406,7 +461,7 @@ export default function Demo({
                           setCurrentStepIdx(STEPS.length - 1)
                           setHistoryOpen(false)
                         } catch (e) {
-                          toast.error('Could not restore this run: ' + e.message)
+                          alert('Could not restore: ' + e.message)
                         }
                       }}
                     >
@@ -461,8 +516,8 @@ function StepInspector({ stepKey, result }) {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
           {clusters.map((c, i) => (
             <div key={i} style={{
-              background: '#fff', border: '1px solid rgba(196,180,154,0.3)',
-              padding: '8px 12px', borderRadius: 2, minWidth: 130,
+              background: 'var(--bg-card)', border: '1px solid var(--border)',
+              padding: '8px 12px', borderRadius: 10, minWidth: 130,
             }}>
               <div style={{ fontWeight: 700, fontSize: 12, color: 'var(--accent)', marginBottom: 2 }}>
                 {c.label || `Cluster ${c.id}`}
@@ -500,7 +555,7 @@ function StepInspector({ stepKey, result }) {
           {personas.map((p, i) => (
             <div key={i} style={{
               background: 'var(--bg)', border: '1px solid var(--border)',
-              padding: '12px 14px', borderRadius: 2, borderLeft: '3px solid var(--accent)',
+              padding: '12px 14px', borderRadius: 10, borderLeft: '3px solid var(--accent)',
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
                 <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>{p.name}</div>
@@ -546,8 +601,8 @@ function StepInspector({ stepKey, result }) {
           </div>
           {strategies.map((s, i) => (
             <div key={i} style={{
-              background: '#fff', border: '1px solid rgba(196,180,154,0.2)',
-              padding: '10px 12px', borderRadius: 2, marginBottom: 6,
+              background: 'var(--bg-card)', border: '1px solid var(--border)',
+              padding: '10px 12px', borderRadius: 10, marginBottom: 6,
               display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8,
             }}>
               <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>{s.persona_name}</div>
@@ -580,7 +635,7 @@ function StepInspector({ stepKey, result }) {
         {summary.headline && (
           <div style={{
             background: 'var(--bg-dark-panel)', color: 'var(--text-on-dark)',
-            padding: '14px 16px', borderRadius: 2, marginTop: 14,
+            padding: '14px 16px', borderRadius: 10, marginTop: 14,
           }}>
             <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 15, letterSpacing: '0.1em', color: 'var(--text-muted)', marginBottom: 6 }}>
               {summary.headline}
@@ -593,7 +648,7 @@ function StepInspector({ stepKey, result }) {
         {summary.success_metrics?.length > 0 && (
           <div style={{ marginTop: 12 }}>
             {summary.success_metrics.map((m, i) => (
-              <div key={i} style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '4px 0', borderBottom: '1px solid rgba(196,180,154,0.15)' }}>
+              <div key={i} style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
                 &#x25C6; {m}
               </div>
             ))}
@@ -636,7 +691,7 @@ function StepInspector({ stepKey, result }) {
         <InspectorRow label="Phases covered" value={phases.join(', ') || 'N/A'} />
         <InspectorRow label="Output per persona" value="Phase copy + Video script + 3 WhatsApp msgs + 3 Instagram captions + 4 targeting lists" />
         {first.targeting && first.targeting.facebook && (
-          <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 2 }}>
+          <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10 }}>
             <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--text-muted)', marginBottom: 6 }}>
               Sample Facebook interests ({first.persona})
             </div>
@@ -670,11 +725,11 @@ function StepInspector({ stepKey, result }) {
         {competitors.length > 0 && (
           <div style={{ marginTop: 12 }}>
             {competitors.slice(0, 3).map((c, i) => (
-              <div key={i} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '8px 12px', borderRadius: 2, marginBottom: 6, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
+              <div key={i} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '8px 12px', borderRadius: 10, marginBottom: 6, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
                 <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{c.competitor}</span>
-                <span style={{ color: 'var(--text-muted)' }}>{c.their_psm?.toLocaleString()} EGP/sqm</span>
-                <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{c.pricing_gap} vs us</span>
-                <span style={{ color: 'var(--text-secondary)' }}>{c.positioning}</span>
+                {c.their_psm != null && <span style={{ color: 'var(--text-muted)' }}>{c.their_psm.toLocaleString()} EGP/sqm</span>}
+                {c.pricing_gap && <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{c.pricing_gap} vs us</span>}
+                <span style={{ color: 'var(--text-secondary)' }}>{c.their_weakness || c.positioning}</span>
               </div>
             ))}
           </div>
@@ -698,11 +753,11 @@ function StepInspector({ stepKey, result }) {
         <InspectorRow label="Projected ROI" value={km.projected_roi || 'N/A'} />
         <InspectorRow label="Projected reservations" value={km.projected_reservations || 0} />
         <InspectorRow label="Cost per lead (AI)" value={km.cost_per_lead ? `${km.cost_per_lead.toLocaleString()} EGP` : 'N/A'} />
-        <InspectorRow label="Payback period" value={km.payback_weeks || 'N/A'} />
+        <InspectorRow label="Payback period" value={km.payback_period || km.payback_weeks || 'N/A'} />
         {baseline.leads && optimized.leads && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12 }}>
             {[['Leads', baseline.leads, optimized.leads], ['Site Visits', baseline.site_visits, optimized.site_visits], ['Reservations', baseline.reservations, optimized.reservations]].map(([label, b, o]) => (
-              <div key={label} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '8px 12px', borderRadius: 2, gridColumn: label === 'Reservations' ? '1/-1' : undefined }}>
+              <div key={label} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '8px 12px', borderRadius: 10, gridColumn: label === 'Reservations' ? '1/-1' : undefined }}>
                 <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 4 }}>{label}</div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                   <span style={{ color: 'var(--text-muted)' }}>Baseline: {b}</span>
@@ -750,10 +805,13 @@ function InspectorNote({ children }) {
 // Results
 // ─────────────────────────────────────────────────────────────────────────────
 
-function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel }) {
+function Results({ result, setResult, jobId, agentConfig, weeks, baselineResult, onSaveBaseline, baselineLabel }) {
   const [activeTab, setActiveTab]         = useState('overview')
   const [expandedWeek, setExpandedWeek]   = useState(null)
   const [activePersona, setActivePersona] = useState(0)
+
+  const editor = useResultEditor(result, setResult, jobId)
+  useEffect(() => { editor.loadOriginal() }, [])   // warm the pristine draft for revert badges
 
   const exportCampaignCSV = (weeklyPlan) => {
     const rows = weeklyPlan.map(w => ({
@@ -793,18 +851,111 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
   const contentLib    = result.content         || {}
   const emailSeqs     = result.email_sequences || []
 
-  const tabs = [
-    { key: 'overview',   label: '\u2460 Clustering & Personas' },
+  // Live totals follow user budget overrides (header cards, exports)
+  const liveBudget = strategies.reduce((s, x) => s + (x.total_budget || 0), 0)
+  const liveLeads  = strategies.reduce((s, x) => s + (x.est_leads  || 0), 0)
+
+  // Calendar editing: every change renumbers weeks and persists
+  const updateWeeks = (newWeeks) =>
+    editor.updateAt(['campaign_plan', 'weekly_plan'], newWeeks.map((w, i) => ({ ...w, week: i + 1 })))
+
+  const moveWeek = (i, dir) => {
+    const j = i + dir
+    if (j < 0 || j >= weeklyPlan.length) return
+    const arr = [...weeklyPlan]
+    const [w] = arr.splice(i, 1)
+    arr.splice(j, 0, w)
+    updateWeeks(arr)
+    setExpandedWeek(null)
+  }
+
+  const editWeek = (i, patch) =>
+    updateWeeks(weeklyPlan.map((w, wi) => (wi === i ? { ...w, ...patch } : w)))
+
+  // ── Export everything: PDF + copy.csv + targeting.csv + budget.csv in one zip ──
+  const [zipping, setZipping] = useState(false)
+  const exportEverything = async () => {
+    setZipping(true)
+    try {
+      const zip = new JSZip()
+      const toCsv = rows => {
+        if (!rows.length) return ''
+        const headers = Object.keys(rows[0])
+        const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
+        return [headers.join(','), ...rows.map(r => headers.map(h => esc(r[h])).join(','))].join('\n')
+      }
+      zip.file('copy.csv', toCsv(buildCopyRows(result)))
+      zip.file('targeting.csv', toCsv(buildTargetingRows(result)))
+      zip.file('budget.csv', toCsv(buildBudgetRows(result)))
+      if (jobId) {
+        try { zip.file('campaign_report.pdf', await fetchReportBlob(jobId)) } catch { /* PDF optional */ }
+      }
+      const blob = await zip.generateAsync({ type: 'blob' })
+      const url  = URL.createObjectURL(blob)
+      const a    = document.createElement('a')
+      a.href = url; a.download = 'markestate_plan.zip'
+      document.body.appendChild(a); a.click(); a.remove()
+      URL.revokeObjectURL(url)
+    } finally {
+      setZipping(false)
+    }
+  }
+
+  // ── Copy-only regeneration (uses edited project brief, keeps budgets/scores/calendar) ──
+  const [regen, setRegen] = useState(null)
+  const regenPollRef = useRef(null)
+  useEffect(() => () => clearInterval(regenPollRef.current), [])
+  const startRegenerate = async () => {
+    if (!jobId) return
+    try {
+      await regenerateCopy(jobId, result.project_brief || {})
+      setRegen({ status: 'queued', current_step: -1, step_message: 'Regeneration queued…' })
+      regenPollRef.current = setInterval(async () => {
+        try {
+          const s = await getRegenerateStatus(jobId)
+          setRegen(s)
+          if (s.status === 'completed') {
+            clearInterval(regenPollRef.current)
+            const fresh = await getPipelineResult(jobId)
+            setResult(fresh)
+            setRegen(null)
+          }
+          if (s.status === 'failed') clearInterval(regenPollRef.current)
+        } catch {
+          clearInterval(regenPollRef.current)
+          setRegen(null)
+        }
+      }, 1200)
+    } catch (e) {
+      setRegen({ status: 'failed', message: e.message })
+    }
+  }
+
+  const insightsBlock = result.insights || {}
+
+  // Simple view shows the six tabs a marketer acts on; advanced reveals all.
+  const [simpleView, setSimpleView] = useState(() => localStorage.getItem('mk_simple_view') !== 'false')
+  const toggleSimple = () => {
+    const next = !simpleView
+    setSimpleView(next)
+    localStorage.setItem('mk_simple_view', String(next))
+    if (next && !SIMPLE_TABS.includes(activeTab)) setActiveTab('overview')
+  }
+
+  const allTabs = [
+    { key: 'overview',   label: '\u2460 Buyer Segments & Personas' },
+    { key: 'insights',   label: '\u2691 Insights' },
     { key: 'scoring',    label: '\u2461 Lead Scores' },
-    { key: 'strategy',   label: '\u2462 Strategy' },
+    { key: 'strategy',   label: '\u2462 Budget & Strategy' },
     { key: 'campaign',   label: '\u2463 Campaign Calendar' },
-    { key: 'adlibrary',  label: '\u2464 Ad Library' },
+    { key: 'adlibrary',  label: '\u2464 Ready-Made Ads' },
     { key: 'research',   label: '\u2465 Research' },
     { key: 'content',    label: '\u2466 Content & Targeting' },
     { key: 'email',      label: '\u2467 Email Sequences' },
     { key: 'analytics',  label: '\u2468 Analytics & ROI' },
     ...(baselineResult ? [{ key: 'compare', label: '\u2696 Compare' }] : []),
   ]
+  const tabs = simpleView ? allTabs.filter(t => SIMPLE_TABS.includes(t.key)) : allTabs
 
   return (
     <div className={styles.results}>
@@ -812,8 +963,28 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
         <div className={styles.resultsDot} />
         <span className={styles.resultsTitle}>Pipeline Complete, Campaign Ready</span>
         <div style={{ flex: 1 }} />
+        <span style={{ fontSize: 11, marginRight: 10, color: editor.saveState === 'error' ? '#F87171' : 'var(--text-muted)' }}>
+          {{ saved: '✓ All changes saved', saving: 'Saving…', error: '⚠ Save failed — retrying on next edit', local: 'Edits local only' }[editor.saveState]}
+        </span>
         <button
-          style={{ fontSize: 11, padding: '5px 12px', background: 'none', border: '1px solid rgba(196,180,154,0.4)', color: 'var(--text-muted)', borderRadius: 2, cursor: 'pointer', fontFamily: 'inherit', letterSpacing: '0.05em' }}
+          style={{ fontSize: 11, padding: '5px 12px', marginRight: 8, background: 'var(--accent)', border: '1px solid var(--accent)', color: '#fff', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', letterSpacing: '0.05em', fontWeight: 700 }}
+          onClick={exportEverything}
+          disabled={zipping}
+          title="Download PDF + copy.csv + targeting.csv + budget.csv as one zip"
+        >
+          {zipping ? 'Packing…' : '⬇ Export Everything'}
+        </button>
+        {jobId && (
+          <button
+            style={{ fontSize: 11, padding: '5px 12px', marginRight: 8, background: 'none', border: '1px solid var(--border)', color: 'var(--text-muted)', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', letterSpacing: '0.05em' }}
+            onClick={editor.resetAll}
+            title="Discard all edits and restore the AI's original draft"
+          >
+            ↺ Reset to AI draft
+          </button>
+        )}
+        <button
+          style={{ fontSize: 11, padding: '5px 12px', background: 'none', border: '1px solid var(--border)', color: 'var(--text-muted)', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', letterSpacing: '0.05em' }}
           onClick={onSaveBaseline}
           title="Save this result to compare against a future run"
         >
@@ -825,10 +996,10 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
         {[
           { label: 'Clusters Found',     val: clusters.length,                                        color: 'var(--accent)' },
           { label: 'Personas Generated', val: personas.length,                                        color: 'var(--accent)' },
-          { label: 'Campaign Weeks',     val: campaign.total_weeks ?? weeks,                          color: '#1A3A5C' },
-          { label: 'Est. Total Leads',   val: campaign.total_est_leads?.toLocaleString() ?? '\u2014', color: '#2B4A3A' },
-          { label: 'Total Budget',       val: campaign.total_budget ? `${(campaign.total_budget / 1000).toFixed(0)}K EGP` : '\u2014', color: '#4A1A5C' },
-          { label: 'Units Planned',      val: campaign.total_units_planned ?? '\u2014',               color: '#1A4A4A' },
+          { label: 'Campaign Weeks',     val: campaign.total_weeks ?? weeks,                          color: 'var(--gold)' },
+          { label: 'Est. Total Leads',   val: liveLeads ? liveLeads.toLocaleString() : (campaign.total_est_leads?.toLocaleString() ?? '\u2014'), color: '#06B6D4' },
+          { label: 'Total Budget',       val: liveBudget ? `${(liveBudget / 1000).toFixed(0)}K EGP` : (campaign.total_budget ? `${(campaign.total_budget / 1000).toFixed(0)}K EGP` : '\u2014'), color: '#6366F1' },
+          { label: 'Units Planned',      val: campaign.total_units_planned ?? '\u2014',               color: '#8B5CF6' },
         ].map(({ label, val, color }) => (
           <div key={label} className={styles.resultCard} style={{ borderLeftColor: color }}>
             <div className={styles.resultVal}>{String(val)}</div>
@@ -836,6 +1007,38 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
           </div>
         ))}
       </div>
+
+      {jobId && (
+        <div style={{ margin: '4px 0 16px', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 16px', background: 'var(--bg-card)' }}>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>
+            Refine the brief, regenerate the copy
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
+            Re-runs only the persona/copy steps on your existing segments — budgets (including your overrides), lead scores and the calendar are kept.
+          </div>
+          <ProjectBrief
+            brief={result.project_brief || agentConfig?.project_brief || {}}
+            onChange={b => editor.updateAt(['project_brief'], b)}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10 }}>
+            <button
+              className="mkBtnPrimary"
+              style={{ padding: '8px 18px', fontSize: 12 }}
+              onClick={startRegenerate}
+              disabled={!!regen && regen.status !== 'failed'}
+            >
+              ⟳ Regenerate copy with these changes
+            </button>
+            {regen && (
+              <span style={{ fontSize: 12, color: regen.status === 'failed' ? '#F87171' : 'var(--text-muted)' }}>
+                {regen.status === 'failed'
+                  ? `Failed: ${regen.message || 'unknown error'}`
+                  : `${regen.step_message || 'Working…'} (${Math.max(regen.current_step + 1, 0)}/4)`}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className={styles.tabNav}>
         {tabs.map(t => (
@@ -847,10 +1050,20 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
             {t.label}
           </button>
         ))}
+        <button
+          className="mkBtnGhost"
+          style={{ marginLeft: 'auto', alignSelf: 'center', whiteSpace: 'nowrap' }}
+          onClick={toggleSimple}
+          title={simpleView ? 'Show every output tab, including research and technical detail' : 'Show only the essentials'}
+        >
+          {simpleView ? `⊞ Show all (${allTabs.length})` : '⊟ Simple view'}
+        </button>
       </div>
 
+      <div key={activeTab} className={styles.tabPane}>
       {activeTab === 'overview' && (
         <div>
+          <SoWhat>Use these {clusters.length} segments as your campaign skeleton — create one ad set per segment in Meta/Google. The persona cards below tell your designers exactly who each ad is talking to.</SoWhat>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
             <button className={styles.exportBtn} onClick={() => {
               const rows = personas.map((p, i) => ({
@@ -879,7 +1092,7 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
           <SectionHeading>Persona Generation: Each Cluster Gets an LLM Buyer Profile</SectionHeading>
           <div className={styles.personaAvatarGrid}>
             {personas.map((p, i) => {
-              const colors  = ['#7B1535','#1A3A5C','#2B4A3A','#4A1A5C']
+              const colors  = ['#2563EB','#10B981','#06B6D4','#6366F1']
               const icons   = ['◆','⬡','◎','▣']
               const color   = colors[i % colors.length]
               return (
@@ -936,6 +1149,10 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
 
       {activeTab === 'strategy' && (
         <div>
+          <SoWhat>Set each channel's budget below (the numbers are editable — totals and lead estimates follow live). Then export budget.csv and copy each row into the matching ad platform's campaign budget.</SoWhat>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+            <button className={styles.exportBtn} onClick={() => exportToCSV(buildBudgetRows(result), 'budget.csv')}>↓ Export budget.csv</button>
+          </div>
           <SectionHeading>AI-Driven Market Research &amp; Strategy</SectionHeading>
           <div className={styles.personaSwitcher}>
             {strategies.map((s, i) => (
@@ -948,12 +1165,16 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
               </button>
             ))}
           </div>
-          {strategies[activePersona] && <StrategyDetail strategy={strategies[activePersona]} />}
+          {strategies[activePersona] && (
+            <StrategyDetail strategy={strategies[activePersona]} idx={activePersona}
+                            onEdit={editor.updateAt} originalAt={editor.originalAt} />
+          )}
         </div>
       )}
 
       {activeTab === 'campaign' && (
         <div>
+          <SoWhat>This is your week-by-week to-do list. Reorder weeks (▲▼) to match your launch date, edit themes and weekly budgets in place, then export the calendar CSV to brief your team.</SoWhat>
           {summary.headline && (
             <div className={styles.execSummary}>
               <div className={styles.execHeadline}>{summary.headline}</div>
@@ -997,7 +1218,7 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
           </div>
 
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 28, marginBottom: 0 }}>
-            <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 18, letterSpacing: '0.1em', color: 'var(--accent)', paddingBottom: 8, borderBottom: '1px solid rgba(123,21,53,0.15)', flex: 1 }}>Campaign Calendar</div>
+            <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 18, letterSpacing: '0.1em', color: 'var(--accent)', paddingBottom: 8, borderBottom: '1px solid var(--border)', flex: 1 }}>Campaign Calendar</div>
             <button className={styles.exportBtn} style={{ marginLeft: 12, marginBottom: 8 }} onClick={() => exportCampaignCSV(weeklyPlan)}>↓ Export to CSV</button>
           </div>
           <CampaignCalendar weeklyPlan={weeklyPlan} phases={phases} onSelectWeek={i => setExpandedWeek(expandedWeek === i ? null : i)} />
@@ -1010,10 +1231,24 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
                     <span className={styles.weekPhase}>{week.phase}</span>
                     <span className={styles.weekTheme}>{week.theme}</span>
                   </div>
-                  <span className={styles.weekChevron}>{expandedWeek === i ? '\u25B2' : '\u25BC'}</span>
+                  <span style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                    <button className="mkBtnGhost" disabled={i === 0} title="Move week earlier"
+                            onClick={e => { e.stopPropagation(); moveWeek(i, -1) }}>\u25B2</button>
+                    <button className="mkBtnGhost" disabled={i === weeklyPlan.length - 1} title="Move week later"
+                            onClick={e => { e.stopPropagation(); moveWeek(i, 1) }}>\u25BC</button>
+                    <span className={styles.weekChevron} style={{ marginLeft: 8 }}>{expandedWeek === i ? '\u25B2' : '\u25BC'}</span>
+                  </span>
                 </div>
                 {expandedWeek === i && (
                   <div className={styles.weekBody}>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+                      <span className={styles.weekBriefLabel}>Theme:</span>
+                      <input
+                        className="mkTextInput" style={{ flex: 1, maxWidth: 420 }}
+                        value={week.theme || ''}
+                        onChange={e => editWeek(i, { theme: e.target.value })}
+                      />
+                    </div>
                     <div className={styles.weekBriefRow}>
                       <span className={styles.weekBriefLabel}>Creative Brief:</span>
                       <span className={styles.weekBriefText}>{week.creative_brief}</span>
@@ -1031,11 +1266,38 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
                         <div key={j} className={styles.weekPersonaRow}>
                           <div className={styles.weekPersonaName}>{s.persona}</div>
                           <div className={styles.weekPersonaDetail}>
-                            <span className={styles.weekPersonaBudget}>{s.budget.toLocaleString()} EGP</span>
+                            <input
+                              type="number" className="mkNumInput" min={0} step={1000}
+                              value={s.budget} title="Week budget for this persona (EGP)"
+                              onChange={e => {
+                                const ws = week.strategies.map((x, xj) =>
+                                  xj === j ? { ...x, budget: Math.max(0, +e.target.value || 0) } : x)
+                                editWeek(i, { strategies: ws })
+                              }}
+                            />
                             <span className={styles.weekPersonaKpi}>{s.kpi}</span>
                           </div>
                           <div className={styles.weekPersonaChannels}>
-                            {s.channels.map(c => <span key={c} className={styles.channelTag}>{c}</span>)}
+                            {s.channels.map((c, cj) => (
+                              <span key={c} className={styles.channelTag} title="Click to remove"
+                                    style={{ cursor: 'pointer' }}
+                                    onClick={() => {
+                                      const ws = week.strategies.map((x, xj) =>
+                                        xj === j ? { ...x, channels: x.channels.filter((_, k) => k !== cj) } : x)
+                                      editWeek(i, { strategies: ws })
+                                    }}>{c} ×</span>
+                            ))}
+                            <input
+                              className="mkTextInput" placeholder="+ channel" style={{ width: 90, fontSize: 11 }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && e.target.value.trim()) {
+                                  const ws = week.strategies.map((x, xj) =>
+                                    xj === j ? { ...x, channels: [...x.channels, e.target.value.trim()] } : x)
+                                  editWeek(i, { strategies: ws })
+                                  e.target.value = ''
+                                }
+                              }}
+                            />
                           </div>
                           <div className={styles.weekPersonaObjective}>{s.objective}</div>
                           <div className={styles.weekPersonaCopyNote}>\u2192 {s.ad_copy_note}</div>
@@ -1052,6 +1314,10 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
 
       {activeTab === 'adlibrary' && (
         <div>
+          <SoWhat>Copy any ad text with one click — or hit Edit and rewrite it first — then paste it straight into Meta Ads Manager / Google Ads when creating the ad. Your edits flow into the PDF and copy.csv automatically.</SoWhat>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+            <button className={styles.exportBtn} onClick={() => exportToCSV(buildCopyRows(result), 'copy.csv')}>↓ Export copy.csv</button>
+          </div>
           <SectionHeading>Ad Library: Full Creative Assets per Persona</SectionHeading>
           <div className={styles.personaSwitcher}>
             {adLibrary.map((ad, i) => (
@@ -1064,12 +1330,30 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
               </button>
             ))}
           </div>
-          {adLibrary[activePersona] && <AdLibraryDetail ad={adLibrary[activePersona]} />}
+          {adLibrary[activePersona] && (
+            <AdLibraryDetail
+              ad={adLibrary[activePersona]}
+              basePath={['campaign_plan', 'ad_library', activePersona]}
+              originalAt={editor.originalAt}
+              onEdit={(path, v) => {
+                editor.updateAt(path, v)
+                // keep the source strategy.content in sync so the PDF reflects the edit
+                const key  = path[path.length - 1]
+                const sIdx = strategies.findIndex(s => s.persona_name === adLibrary[activePersona].persona)
+                if (sIdx >= 0) editor.updateAt(['strategies', sIdx, 'content', key], v)
+              }}
+            />
+          )}
         </div>
       )}
 
       {activeTab === 'content' && (
         <div>
+          <SoWhat>Paste targeting.csv into Meta Ads Manager → Audiences → create one saved audience per segment. Load the Google keyword rows into a new Search campaign, and the negative keywords into its exclusion list to stop wasted spend.</SoWhat>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 8 }}>
+            <button className={styles.exportBtn} onClick={() => exportToCSV(buildTargetingRows(result), 'targeting.csv')}>↓ Export targeting.csv</button>
+            <button className={styles.exportBtn} onClick={() => exportToCSV(buildCopyRows(result), 'copy.csv')}>↓ Export copy.csv</button>
+          </div>
           <SectionHeading>Content Agent: Creative Assets and Targeting Lists</SectionHeading>
           <div className={styles.personaSwitcher}>
             {(contentLib.content_library || []).map((c, i) => (
@@ -1080,13 +1364,16 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
             ))}
           </div>
           {(contentLib.content_library || [])[activePersona] && (
-            <ContentDetail content={(contentLib.content_library || [])[activePersona]} />
+            <ContentDetail content={(contentLib.content_library || [])[activePersona]}
+                           basePath={['content', 'content_library', activePersona]}
+                           onEdit={editor.updateAt} originalAt={editor.originalAt} />
           )}
         </div>
       )}
 
       {activeTab === 'research' && (
         <div>
+          <SoWhat>Use each competitor's weakness as a sales objection answer ("here's where we beat {strategies[activePersona]?.research?.competitor_analysis?.[0]?.competitor || 'the competition'}"), and the channel benchmarks to sanity-check any agency quote you receive.</SoWhat>
           <SectionHeading>Research Intelligence: Competitor Analysis and Channel Benchmarks</SectionHeading>
           <div className={styles.personaSwitcher}>
             {strategies.map((s, i) => (
@@ -1103,6 +1390,51 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
         </div>
       )}
 
+      {activeTab === 'insights' && (
+        <div>
+          <SoWhat>Read top to bottom — every card is one decision. Apply budget findings in the Strategy tab, stress-test reallocations in the Simulation tab, and use pricing findings to brief your copywriter.</SoWhat>
+          <SectionHeading>Data Insights — computed from your portfolio, not guessed</SectionHeading>
+          {insightsBlock.narrative && (
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)', padding: '14px 18px', borderRadius: 10, marginBottom: 18, fontSize: 13.5, lineHeight: 1.7, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
+              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent)', marginBottom: 6, fontStyle: 'normal' }}>EXECUTIVE BRIEF (AI)</div>
+              {insightsBlock.narrative}
+            </div>
+          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
+            {(insightsBlock.insights || []).map((ins, i) => {
+              const sev = {
+                warning:     { color: '#F59E0B', bg: 'rgba(245,158,11,0.07)', icon: '⚠', label: 'RISK' },
+                opportunity: { color: 'var(--accent)', bg: 'var(--accent-dim)', icon: '◆', label: 'OPPORTUNITY' },
+                info:        { color: 'var(--accent)', bg: 'var(--accent-dim)', icon: 'ℹ', label: 'NOTE' },
+              }[ins.severity] || { color: 'var(--text-muted)', bg: 'var(--bg-card)', icon: '·', label: 'NOTE' }
+              return (
+                <div key={i} style={{ background: sev.bg, border: '1px solid var(--border)', borderTop: `3px solid ${sev.color}`, borderRadius: 10, padding: '14px 16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                    <span style={{ color: sev.color, fontWeight: 800, fontSize: 13 }}>{sev.icon}</span>
+                    <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.1em', color: sev.color }}>{sev.label}</span>
+                  </div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>{ins.title}</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55, marginBottom: 10 }}>{ins.finding}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.5, borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
+                    <strong style={{ color: sev.color }}>→ Do this:</strong> {ins.action}
+                  </div>
+                </div>
+              )
+            })}
+            {(insightsBlock.insights || []).length === 0 && (
+              <div style={{ color: 'var(--text-muted)', fontSize: 13, padding: 20 }}>
+                No notable risks or opportunities detected in this portfolio — the budget, pricing and inventory are well balanced.
+              </div>
+            )}
+          </div>
+          {insightsBlock.summary && (
+            <div style={{ marginTop: 16, fontSize: 11, color: 'var(--text-muted)' }}>
+              Basis: {insightsBlock.summary.total_units?.toLocaleString()} units · {insightsBlock.summary.total_budget?.toLocaleString()} EGP budget · ~{insightsBlock.summary.total_leads?.toLocaleString()} est. leads · reservation benchmark {(insightsBlock.summary.reservation_rate_assumption * 100).toFixed(0)}% (editable assumption in the Simulation tab)
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === 'scoring' && (
         <div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
@@ -1115,6 +1447,7 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
               exportToCSV(rows, 'markestate_lead_scores.csv')
             }}>↓ Export Lead Scores CSV</button>
           </div>
+          <SoWhat>Spend first on {leadScores[0]?.persona || 'the top-ranked segment'}: call those leads within 24 hours and give that segment the biggest budget share in the Strategy tab.</SoWhat>
           <SectionHeading>Lead Priority Scoring</SectionHeading>
           <LeadScorePanel scores={leadScores} personas={personas} />
         </div>
@@ -1129,6 +1462,7 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
 
       {activeTab === 'email' && (
         <div>
+          <SoWhat>Load these 5 emails into your CRM or Mailchimp as a drip that starts the day a lead arrives — subjects and bodies are editable in place, and the day offsets are the send schedule.</SoWhat>
           <SectionHeading>Email Drip Sequences — 5-Email Nurture per Persona</SectionHeading>
           <div className={styles.personaSwitcher}>
             {emailSeqs.map((e, i) => (
@@ -1137,21 +1471,27 @@ function Results({ result, weeks, baselineResult, onSaveBaseline, baselineLabel 
               </button>
             ))}
           </div>
-          {emailSeqs[activePersona] && <EmailSequenceDetail seq={emailSeqs[activePersona]} />}
+          {emailSeqs[activePersona] && (
+            <EmailSequenceDetail seq={emailSeqs[activePersona]}
+                                 basePath={['email_sequences', activePersona]}
+                                 onEdit={editor.updateAt} originalAt={editor.originalAt} />
+          )}
           {emailSeqs.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13, padding: 20 }}>No email sequences available — run the pipeline with an API key connected.</div>}
         </div>
       )}
 
       {activeTab === 'analytics' && (
         <div>
+          <SoWhat>Take the optimized cost-per-lead to your media buyer as the target. If your real CPL is above it after week 2, rebalance budgets — test reallocations in the Simulation tab before spending real money.</SoWhat>
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 0 }}>
-            <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 18, letterSpacing: '0.1em', color: 'var(--accent)', paddingBottom: 8, borderBottom: '1px solid rgba(123,21,53,0.15)', flex: 1, marginTop: 32 }}>Analytics and ROI: Baseline vs AI-Optimized</div>
+            <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 18, letterSpacing: '0.1em', color: 'var(--accent)', paddingBottom: 8, borderBottom: '1px solid var(--border)', flex: 1, marginTop: 32 }}>Analytics and ROI: Baseline vs AI-Optimized</div>
             <button className={styles.exportBtn} style={{ marginLeft: 12, marginBottom: 8 }} onClick={() => exportAnalyticsCSV(analytics)}>↓ Export to CSV</button>
           </div>
           <AnalyticsCharts analytics={analytics} strategies={strategies} />
           <AnalyticsDetail analytics={analytics} totalBudget={campaign.total_budget} />
         </div>
       )}
+      </div>
     </div>
   )
 }
@@ -1162,14 +1502,115 @@ function SectionHeading({ children }) {
       fontFamily: "'Bebas Neue', sans-serif", fontSize: 18,
       letterSpacing: '0.1em', color: 'var(--accent)',
       marginTop: 32, marginBottom: 16,
-      borderBottom: '1px solid rgba(123,21,53,0.15)', paddingBottom: 8,
+      borderBottom: '1px solid var(--border)', paddingBottom: 8,
     }}>
       {children}
     </div>
   )
 }
 
-function StrategyDetail({ strategy }) {
+const SIMPLE_TABS = ['overview', 'insights', 'strategy', 'campaign', 'adlibrary', 'analytics', 'compare']
+
+// ── Human-in-the-loop checkpoint gate ────────────────────────────────────────
+function CheckpointGate({ review, onApprove, approving }) {
+  const isPersonas = review.stage === 'personas'
+  const personas   = review.data?.personas || []
+  const clusters   = review.data?.clusters || []
+  const strategies = review.data?.strategies || []
+
+  const [pEdits, setPEdits] = useState(() =>
+    personas.map(p => ({ name: p.name || '', messaging_angle: p.messaging_angle || '' })))
+  const [bEdits, setBEdits] = useState(() =>
+    strategies.map(s => ({ ...(s.budget_allocation || {}) })))
+
+  const approve = () => onApprove(isPersonas
+    ? { personas: pEdits }
+    : { budgets: bEdits.map(a => Object.fromEntries(Object.entries(a).map(([c, v]) => [c, Math.max(0, +v || 0)]))) })
+
+  return (
+    <div className={styles.gatePanel}>
+      <div className={styles.gateEyebrow}>Human checkpoint · pipeline paused</div>
+      <div className={styles.gateTitle}>{isPersonas ? 'ARE THESE YOUR BUYERS?' : 'IS THIS YOUR MONEY SPLIT?'}</div>
+      <div className={styles.gateSub}>
+        {isPersonas
+          ? 'The AI found these segments in your data and drafted a buyer profile for each. Rename them, sharpen the message — your edits flow into every ad, email and budget that follows.'
+          : 'This is how the AI wants to spend your budget, weighted by revenue at stake and lead scores. Adjust any number — the calendar, copy and forecasts will be built on what you approve.'}
+      </div>
+
+      {isPersonas ? (
+        <div className={styles.gateGrid}>
+          {personas.map((p, i) => (
+            <div key={i} className={styles.gateCard}>
+              <div className={styles.gateMeta}>
+                {clusters[i]?.label || `Segment ${i + 1}`} · {(clusters[i]?.unit_count ?? '—').toLocaleString?.() || clusters[i]?.unit_count} units · {p.income_level || ''}
+              </div>
+              <input
+                className={styles.gateNameInput}
+                value={pEdits[i]?.name || ''}
+                onChange={e => setPEdits(prev => prev.map((x, xi) => xi === i ? { ...x, name: e.target.value } : x))}
+              />
+              <textarea
+                className={styles.gateTextArea} rows={2}
+                value={pEdits[i]?.messaging_angle || ''}
+                onChange={e => setPEdits(prev => prev.map((x, xi) => xi === i ? { ...x, messaging_angle: e.target.value } : x))}
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.gateGrid}>
+          {strategies.map((s, i) => {
+            const total = Object.values(bEdits[i] || {}).reduce((a, b) => a + (+b || 0), 0)
+            const leads = Math.floor(total / Math.max(s.avg_cpl || 1000, 1))
+            return (
+              <div key={i} className={styles.gateCard}>
+                <div className={styles.gateMeta}>{s.persona_name}</div>
+                {Object.entries(bEdits[i] || {}).map(([ch, amt]) => (
+                  <div key={ch} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span style={{ fontSize: 12, opacity: 0.8 }}>{ch}</span>
+                    <input
+                      type="number" min={0} step={1000} className={styles.gateNumInput} value={amt}
+                      onChange={e => setBEdits(prev => prev.map((x, xi) => xi === i ? { ...x, [ch]: e.target.value } : x))}
+                    />
+                  </div>
+                ))}
+                <div style={{ borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8, marginTop: 8,
+                              display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                  <span style={{ fontWeight: 800 }}>{total.toLocaleString()} EGP</span>
+                  <span style={{ opacity: 0.65 }}>≈ {leads.toLocaleString()} leads</span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+        <button className={styles.gateApprove} onClick={approve} disabled={approving}>
+          {approving ? 'Resuming…' : '✓ Approve & Continue'}
+        </button>
+        <span style={{ fontSize: 11.5, opacity: 0.55 }}>
+          Nothing runs until you approve · auto-continues after 30 minutes
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function SoWhat({ children }) {
+  return (
+    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', background: 'var(--accent-dim)',
+                  border: '1px solid var(--accent-border)', borderLeft: '3px solid var(--accent)',
+                  padding: '10px 14px', borderRadius: 8, margin: '0 0 18px', fontSize: 12.5,
+                  color: 'var(--text-secondary)', lineHeight: 1.55,
+                  animation: 'riseIn 0.45s cubic-bezier(0.22,1,0.36,1) 0.08s both' }}>
+      <span style={{ fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap' }}>SO WHAT? →</span>
+      <span>{children}</span>
+    </div>
+  )
+}
+
+function StrategyDetail({ strategy, idx, onEdit, originalAt }) {
   const mr  = strategy.market_research || {}
   const msg = strategy.messaging || {}
   return (
@@ -1177,7 +1618,7 @@ function StrategyDetail({ strategy }) {
       <div className={styles.strategySection}>
         <div className={styles.strategySectionTitle}>Market Research: {mr.location}</div>
         <div className={styles.mrGrid}>
-          <div className={styles.mrItem}><span className={styles.mrLabel}>Demand Trend</span><span className={styles.mrVal}>{mr.demand_trend}</span></div>
+          <div className={styles.mrItem} style={{gridColumn:'1/-1'}}><span className={styles.mrLabel}>Inventory Signal</span><span className={styles.mrVal}>{mr.demand_trend}</span></div>
           <div className={styles.mrItem}><span className={styles.mrLabel}>Avg Price/sqm</span><span className={styles.mrVal}>{mr.avg_price_psm?.toLocaleString()} EGP</span></div>
           <div className={styles.mrItem} style={{gridColumn:'1/-1'}}><span className={styles.mrLabel}>Competitive Advantage</span><span className={styles.mrVal}>{mr.competitive_advantage}</span></div>
           <div className={styles.mrItem} style={{gridColumn:'1/-1'}}><span className={styles.mrLabel}>Key Competitors</span><span className={styles.mrVal}>{mr.top_competitors?.join(' · ')}</span></div>
@@ -1187,23 +1628,47 @@ function StrategyDetail({ strategy }) {
       <div className={styles.strategySection}>
         <div className={styles.strategySectionTitle}>Messaging Framework</div>
         <div className={styles.msgGrid}>
-          <div className={styles.msgItem}><div className={styles.msgType}>Emotional</div><div className={styles.msgText}>{msg.emotional}</div></div>
-          <div className={styles.msgItem}><div className={styles.msgType}>Rational</div><div className={styles.msgText}>{msg.rational}</div></div>
-          <div className={styles.msgItem}><div className={styles.msgType}>Lifestyle</div><div className={styles.msgText}>{msg.lifestyle}</div></div>
+          {['emotional', 'rational', 'lifestyle'].map(key => (
+            <div key={key} className={styles.msgItem}>
+              <div className={styles.msgType}>{key.charAt(0).toUpperCase() + key.slice(1)}</div>
+              <EditableText
+                value={msg[key]} rows={3}
+                original={originalAt?.(['strategies', idx, 'messaging', key])}
+                onSave={v => onEdit(['strategies', idx, 'messaging', key], v)}
+                render={v => <div className={styles.msgText}>{v}</div>}
+              />
+            </div>
+          ))}
         </div>
       </div>
       <div className={styles.strategySection}>
-        <div className={styles.strategySectionTitle}>Channel &amp; Budget</div>
+        <div className={styles.strategySectionTitle}>Channel &amp; Budget — editable</div>
         <div className={styles.budgetRow}>
-          <div className={styles.budgetTotal}>Total: {strategy.total_budget?.toLocaleString()} EGP · Est. {strategy.est_leads} leads</div>
+          <div className={styles.budgetTotal}>
+            Total: {strategy.total_budget?.toLocaleString()} EGP · Est. {strategy.est_leads} leads{' '}
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 400 }}>
+              (estimate at benchmark CPL {Math.round(strategy.avg_cpl || 1000).toLocaleString()} EGP)
+            </span>
+          </div>
         </div>
         <div className={styles.budgetGrid}>
           {Object.entries(strategy.budget_allocation || {}).map(([ch, amt]) => (
             <div key={ch} className={styles.budgetItem}>
               <span className={styles.budgetCh}>{ch}</span>
-              <span className={styles.budgetAmt}>{amt.toLocaleString()} EGP</span>
+              <input
+                type="number" className="mkNumInput" min={0} step={1000} value={amt}
+                onChange={e => {
+                  const alloc = { ...strategy.budget_allocation, [ch]: Math.max(0, +e.target.value || 0) }
+                  const total = Object.values(alloc).reduce((s, v) => s + v, 0)
+                  const leads = Math.floor(total / Math.max(strategy.avg_cpl || 1000, 1))
+                  onEdit(['strategies', idx], { ...strategy, budget_allocation: alloc, total_budget: total, est_leads: leads })
+                }}
+              />
             </div>
           ))}
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>
+          Change any channel amount — the total, lead estimate, budget.csv and the PDF all follow your numbers.
         </div>
       </div>
     </div>
@@ -1233,15 +1698,16 @@ function ResearchDetail({ strategy }) {
         <div className={styles.strategySectionTitle}>Competitor Analysis</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {competitors.map((c, i) => (
-            <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: `3px solid ${i === 0 ? 'var(--accent)' : 'var(--border-strong)'}`, padding: '12px 14px', borderRadius: 2 }}>
+            <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: `3px solid ${i === 0 ? 'var(--accent)' : 'var(--border-strong)'}`, padding: '12px 14px', borderRadius: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
                 <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>{c.competitor}</span>
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>{c.pricing_gap} vs our pricing</span>
-                <span style={{ fontSize: 11, background: 'var(--accent-dim)', color: 'var(--accent-text)', padding: '2px 8px', borderRadius: 10 }}>{c.positioning}</span>
+                {c.pricing_gap && <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>{c.pricing_gap} vs our pricing</span>}
+                {c.positioning && <span style={{ fontSize: 11, background: 'var(--accent-dim)', color: 'var(--accent-text)', padding: '2px 8px', borderRadius: 10 }}>{c.positioning}</span>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12 }}>
-                <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2 }}>Their Price/sqm</span><span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{c.their_psm?.toLocaleString()} EGP</span></div>
-                <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2 }}>Our Price/sqm</span><span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{c.our_psm?.toLocaleString()} EGP</span></div>
+                {c.their_psm != null && <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2 }}>Their Price/sqm</span><span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{c.their_psm.toLocaleString()} EGP</span></div>}
+                {c.our_psm != null && <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2 }}>Our Price/sqm</span><span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{c.our_psm.toLocaleString()} EGP</span></div>}
+                {c.their_strength && <div style={{ gridColumn: '1/-1' }}><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2 }}>Their Strength</span><span style={{ color: 'var(--text-secondary)' }}>{c.their_strength}</span></div>}
                 <div style={{ gridColumn: '1/-1' }}><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2 }}>Their Weakness (our opportunity)</span><span style={{ color: 'var(--text-secondary)' }}>{c.their_weakness}</span></div>
               </div>
             </div>
@@ -1253,7 +1719,7 @@ function ResearchDetail({ strategy }) {
         <div className={styles.strategySectionTitle}>Channel Benchmarks</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 8 }}>
           {benchmarks.map((b, i) => (
-            <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: '12px', borderRadius: 2 }}>
+            <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: '12px', borderRadius: 10 }}>
               <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)', marginBottom: 8 }}>{b.channel}</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-muted)' }}>Avg CPL</span><span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{b.avg_cpl?.toLocaleString()} EGP</span></div>
@@ -1270,7 +1736,7 @@ function ResearchDetail({ strategy }) {
           <div className={styles.strategySectionTitle}>Optimal Timing Windows</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
             {Object.entries(timing).map(([phase, t]) => (
-              <div key={phase} style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: '12px', borderRadius: 2 }}>
+              <div key={phase} style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: '12px', borderRadius: 10 }}>
                 <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--accent)', marginBottom: 6 }}>{phase}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 600, marginBottom: 2 }}>{t.best_days}</div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>{t.best_hours}</div>
@@ -1316,6 +1782,13 @@ function AnalyticsDetail({ analytics, totalBudget }) {
 
   return (
     <div className={styles.strategyDetail}>
+      {analytics.assumptions_note && (
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', background: 'var(--bg-card)',
+                      border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)',
+                      borderRadius: 10, padding: '8px 12px', marginBottom: 16, lineHeight: 1.5 }}>
+          &#9432; {analytics.assumptions_note}
+        </div>
+      )}
       {/* Key metrics row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10, marginBottom: 24 }}>
         {[
@@ -1323,9 +1796,9 @@ function AnalyticsDetail({ analytics, totalBudget }) {
           { label: 'Reservations',         val: km.projected_reservations },
           { label: 'Cost Per Lead',        val: km.cost_per_lead ? `${km.cost_per_lead.toLocaleString()} EGP` : 'N/A' },
           { label: 'Cost Per Reservation', val: km.cost_per_reservation ? `${km.cost_per_reservation.toLocaleString()} EGP` : 'N/A' },
-          { label: 'Payback Period',       val: km.payback_weeks },
+          { label: 'Payback Period',       val: km.payback_period || km.payback_weeks },
         ].map(({ label, val }) => (
-          <div key={label} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderTop: '3px solid var(--accent)', padding: '14px 16px', borderRadius: 2 }}>
+          <div key={label} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderTop: '3px solid var(--accent)', padding: '14px 16px', borderRadius: 10 }}>
             <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>{val ?? 'N/A'}</div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{label}</div>
           </div>
@@ -1351,7 +1824,7 @@ function AnalyticsDetail({ analytics, totalBudget }) {
             <thead>
               <tr>
                 {['Metric','Baseline','AI-Optimized','Uplift'].map((h, hi) => (
-                  <th key={h} style={{ textAlign: hi === 0 ? 'left' : 'right', padding: '8px 12px', borderBottom: '2px solid var(--border)', color: hi === 2 ? 'rgba(14,139,139,0.9)' : 'var(--text-muted)', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{h}</th>
+                  <th key={h} style={{ textAlign: hi === 0 ? 'left' : 'right', padding: '8px 12px', borderBottom: '2px solid var(--border)', color: hi === 2 ? 'var(--accent)' : 'var(--text-muted)', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{h}</th>
                 ))}
               </tr>
             </thead>
@@ -1360,8 +1833,8 @@ function AnalyticsDetail({ analytics, totalBudget }) {
                 <tr key={i} style={{ background: i % 2 === 0 ? 'var(--bg-card)' : 'transparent' }}>
                   <td style={{ padding: '9px 12px', color: 'var(--text-primary)', fontWeight: 500 }}>{row.label}</td>
                   <td style={{ padding: '9px 12px', textAlign: 'right', color: 'var(--text-muted)' }}>{row.base ?? 'N/A'}</td>
-                  <td style={{ padding: '9px 12px', textAlign: 'right', color: 'rgba(14,139,139,0.9)', fontWeight: 700 }}>{row.opt ?? 'N/A'}</td>
-                  <td style={{ padding: '9px 12px', textAlign: 'right', color: 'rgba(14,139,139,0.9)', fontSize: 12 }}>
+                  <td style={{ padding: '9px 12px', textAlign: 'right', color: 'var(--accent)', fontWeight: 700 }}>{row.opt ?? 'N/A'}</td>
+                  <td style={{ padding: '9px 12px', textAlign: 'right', color: 'var(--accent)', fontSize: 12 }}>
                     {uplift[Object.keys(uplift).find(k => k.toLowerCase().includes(row.label.split(' ')[0].toLowerCase())) || ''] || '—'}
                   </td>
                 </tr>
@@ -1377,13 +1850,13 @@ function AnalyticsDetail({ analytics, totalBudget }) {
           <div className={styles.strategySectionTitle}>Per-Persona Performance Projection</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {perP.map((p, i) => (
-              <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)', padding: '10px 14px', borderRadius: 2, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+              <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)', padding: '10px 14px', borderRadius: 10, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                 <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)', minWidth: 150 }}>{p.persona}</span>
                 <div style={{ display: 'flex', gap: 20, fontSize: 12, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
                   <span>{(p.budget||0).toLocaleString()} EGP budget</span>
-                  <span style={{ color: 'rgba(14,139,139,0.9)' }}>{p.est_leads} leads</span>
+                  <span style={{ color: 'var(--accent)' }}>{p.est_leads} leads</span>
                   <span>{p.est_visits} visits</span>
-                  <span style={{ fontWeight: 700, color: 'rgba(14,139,139,0.9)' }}>{p.est_reservations} reservations</span>
+                  <span style={{ fontWeight: 700, color: 'var(--accent)' }}>{p.est_reservations} reservations</span>
                   <span style={{ color: 'var(--text-muted)' }}>CPL: {(p.cpl||0).toLocaleString()} EGP</span>
                 </div>
               </div>
@@ -1396,7 +1869,7 @@ function AnalyticsDetail({ analytics, totalBudget }) {
 }
 
 
-function ContentDetail({ content }) {
+function ContentDetail({ content, basePath, onEdit, originalAt }) {
   const [activeSection, setActiveSection] = useState('targeting')
   const [activePhase, setActivePhase]     = useState(0)
   const [activeCaption, setActiveCaption] = useState(0)
@@ -1500,15 +1973,26 @@ function ContentDetail({ content }) {
             <div className={styles.strategySection}>
               <div className={styles.strategySectionTitle}>{phaseCopy[activePhase].phase} Phase Copy</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <div className={styles.mrLabel}>Headline</div>
-                    <CopyBtn text={[phaseCopy[activePhase].headline, phaseCopy[activePhase].body, phaseCopy[activePhase].cta].join('\n\n')} />
-                  </div>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{phaseCopy[activePhase].headline}</div>
-                </div>
-                <div><div className={styles.mrLabel}>Body Copy</div><div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6, marginTop: 4 }}>{phaseCopy[activePhase].body}</div></div>
-                <div><div className={styles.mrLabel}>CTA Button</div><div style={{ display: 'inline-block', marginTop: 6, background: 'var(--accent)', color: '#fff', padding: '8px 20px', borderRadius: 2, fontSize: 12, fontWeight: 700, letterSpacing: '0.06em' }}>{phaseCopy[activePhase].cta}</div></div>
+                <EditableText
+                  label="Headline" rows={2}
+                  value={phaseCopy[activePhase].headline}
+                  original={originalAt?.([...basePath, 'phase_copy', activePhase, 'headline'])}
+                  onSave={v => onEdit([...basePath, 'phase_copy', activePhase, 'headline'], v)}
+                  render={v => <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{v}</div>}
+                />
+                <EditableText
+                  label="Body Copy" rows={4}
+                  value={phaseCopy[activePhase].body}
+                  original={originalAt?.([...basePath, 'phase_copy', activePhase, 'body'])}
+                  onSave={v => onEdit([...basePath, 'phase_copy', activePhase, 'body'], v)}
+                />
+                <EditableText
+                  label="CTA Button" rows={1}
+                  value={phaseCopy[activePhase].cta}
+                  original={originalAt?.([...basePath, 'phase_copy', activePhase, 'cta'])}
+                  onSave={v => onEdit([...basePath, 'phase_copy', activePhase, 'cta'], v)}
+                  render={v => <div style={{ display: 'inline-block', marginTop: 2, background: 'var(--accent)', color: '#fff', padding: '8px 20px', borderRadius: 10, fontSize: 12, fontWeight: 700, letterSpacing: '0.06em' }}>{v}</div>}
+                />
               </div>
             </div>
           )}
@@ -1521,15 +2005,31 @@ function ContentDetail({ content }) {
           <div className={styles.strategySectionTitle}>{video.title || 'Video Script'} ({video.duration})</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {video.scenes.map((scene, i) => (
-              <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)', padding: '12px 14px', borderRadius: 2 }}>
+              <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)', padding: '12px 14px', borderRadius: 10 }}>
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 8 }}>
                   <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 14, color: 'var(--accent)', letterSpacing: '0.1em', minWidth: 30 }}>#{scene.id}</span>
                   <span style={{ fontSize: 11, fontWeight: 700, background: 'var(--accent-dim)', color: 'var(--accent-text)', padding: '2px 8px', borderRadius: 10 }}>{scene.duration}</span>
                 </div>
                 <div className={styles.mrGrid}>
                   <div className={styles.mrItem} style={{ gridColumn: '1/-1' }}><span className={styles.mrLabel}>Scene</span><span className={styles.mrVal}>{scene.scene}</span></div>
-                  <div className={styles.mrItem}><span className={styles.mrLabel}>Voiceover</span><span className={styles.mrVal} style={{ fontStyle: 'italic' }}>{scene.vo}</span></div>
-                  <div className={styles.mrItem}><span className={styles.mrLabel}>Text on Screen</span><span className={styles.mrVal} style={{ fontWeight: 700, color: 'var(--accent)' }}>{scene.text_on_screen}</span></div>
+                  <div className={styles.mrItem} style={{ gridColumn: '1/-1' }}>
+                    <EditableText
+                      label="Voiceover" rows={2}
+                      value={scene.vo}
+                      original={originalAt?.([...basePath, 'video_script', 'scenes', i, 'vo'])}
+                      onSave={v => onEdit([...basePath, 'video_script', 'scenes', i, 'vo'], v)}
+                      render={v => <span className={styles.mrVal} style={{ fontStyle: 'italic' }}>{v}</span>}
+                    />
+                  </div>
+                  <div className={styles.mrItem} style={{ gridColumn: '1/-1' }}>
+                    <EditableText
+                      label="Text on Screen" rows={1}
+                      value={scene.text_on_screen}
+                      original={originalAt?.([...basePath, 'video_script', 'scenes', i, 'text_on_screen'])}
+                      onSave={v => onEdit([...basePath, 'video_script', 'scenes', i, 'text_on_screen'], v)}
+                      render={v => <span className={styles.mrVal} style={{ fontWeight: 700, color: 'var(--accent)' }}>{v}</span>}
+                    />
+                  </div>
                 </div>
               </div>
             ))}
@@ -1541,17 +2041,21 @@ function ContentDetail({ content }) {
       {activeSection === 'whatsapp' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {whatsapp.map((msg, i) => (
-            <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: '14px 16px', borderRadius: 2 }}>
+            <div key={i} style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: '14px 16px', borderRadius: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>Message {msg.message_number}: {msg.type}</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <CopyBtn text={msg.text} />
-                  <span style={{ fontSize: 11, background: 'var(--accent-dim)', color: 'var(--accent-text)', padding: '2px 8px', borderRadius: 10 }}>{msg.timing}</span>
-                </div>
+                <span style={{ fontSize: 11, background: 'var(--accent-dim)', color: 'var(--accent-text)', padding: '2px 8px', borderRadius: 10 }}>{msg.timing}</span>
               </div>
-              <div style={{ background: '#25D366', color: '#fff', padding: '12px 14px', borderRadius: '12px 12px 12px 0', fontSize: 13, lineHeight: 1.5, maxWidth: '80%', whiteSpace: 'pre-wrap' }}>
-                {msg.text}
-              </div>
+              <EditableText
+                value={msg.text} rows={3}
+                original={originalAt?.([...basePath, 'whatsapp_sequence', i, 'text'])}
+                onSave={v => onEdit([...basePath, 'whatsapp_sequence', i, 'text'], v)}
+                render={v => (
+                  <div style={{ background: '#25D366', color: '#fff', padding: '12px 14px', borderRadius: '12px 12px 12px 0', fontSize: 13, lineHeight: 1.5, maxWidth: '80%', whiteSpace: 'pre-wrap' }}>
+                    {v}
+                  </div>
+                )}
+              />
             </div>
           ))}
         </div>
@@ -1571,9 +2075,12 @@ function ContentDetail({ content }) {
           {captions[activeCaption] && (
             <div className={styles.strategySection}>
               <div className={styles.strategySectionTitle}>{captions[activeCaption].variant} Caption</div>
-              <div className={styles.copyBox} style={{ marginTop: 12, position: 'relative' }}>
-                <CopyBtn text={captions[activeCaption].caption} style={{ position: 'absolute', top: 10, right: 10 }} />
-                <pre className={styles.copyText}>{captions[activeCaption].caption}</pre>
+              <div className={styles.copyBox} style={{ marginTop: 12 }}>
+                <EditableText
+                  value={captions[activeCaption].caption} rows={6}
+                  original={originalAt?.([...basePath, 'instagram_variants', activeCaption, 'caption'])}
+                  onSave={v => onEdit([...basePath, 'instagram_variants', activeCaption, 'caption'], v)}
+                />
               </div>
             </div>
           )}
@@ -1583,7 +2090,7 @@ function ContentDetail({ content }) {
   )
 }
 
-function AdLibraryDetail({ ad }) {
+function AdLibraryDetail({ ad, basePath, onEdit, originalAt }) {
   const [activeCopy, setActiveCopy] = useState('facebook_ad')
   const copyTypes = [
     { key: 'facebook_ad',       label: 'Facebook Ad' },
@@ -1612,9 +2119,12 @@ function AdLibraryDetail({ ad }) {
           </button>
         ))}
       </div>
-      <div className={styles.copyBox} style={{ position: 'relative' }}>
-        <CopyBtn text={ad[activeCopy] || ''} style={{ position: 'absolute', top: 10, right: 10 }} />
-        <pre className={styles.copyText}>{ad[activeCopy] || '\u2014'}</pre>
+      <div className={styles.copyBox}>
+        <EditableText
+          value={ad[activeCopy] || ''}
+          original={originalAt?.([...basePath, activeCopy])}
+          onSave={v => onEdit([...basePath, activeCopy], v)}
+        />
       </div>
       {ad.messaging && (
         <div className={styles.adMessagingRef}>
@@ -1692,6 +2202,48 @@ function ProjectBrief({ brief, onChange }) {
               <input className={styles.briefInput} placeholder="e.g. 2.5M EGP" value={brief.starting_price || ''} onChange={e => set('starting_price', e.target.value)} />
             </div>
           </div>
+
+          <div style={{ margin: '22px 0 4px', paddingTop: 16, borderTop: '1px dashed var(--border-strong)' }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--accent-text)' }}>
+              Marketing inputs — what only you know
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+              The AI treats these as orders, not suggestions: they shape every ad, email and script it writes.
+            </div>
+          </div>
+          <div className={styles.briefGrid}>
+            <div className={styles.briefField}>
+              <label className={styles.briefLabel}>Copy Language</label>
+              <select className={styles.briefSelect} value={brief.language || ''} onChange={e => set('language', e.target.value)}>
+                <option value="">Let the AI decide per segment</option>
+                <option value="english">English only</option>
+                <option value="arabic">Arabic (MSA + Egyptian warmth)</option>
+                <option value="mix">English + Egyptian Arabic mix</option>
+              </select>
+            </div>
+            <div className={styles.briefField}>
+              <label className={styles.briefLabel}>Real Competitors</label>
+              <input className={styles.briefInput} placeholder="e.g. Marassi, Hacienda Bay, SODIC East" value={brief.competitors || ''} onChange={e => set('competitors', e.target.value)} />
+            </div>
+            <div className={`${styles.briefField} ${styles.briefFieldFull}`}>
+              <label className={styles.briefLabel}>Brand Voice — how should the copy sound?</label>
+              <textarea className={styles.briefInput} rows={2} style={{ resize: 'vertical', lineHeight: 1.5 }}
+                placeholder="e.g. warm and family-first, no exclamation marks, confident but never pushy, always mention the developer's 20-year track record"
+                value={brief.brand_voice || ''} onChange={e => set('brand_voice', e.target.value)} />
+            </div>
+            <div className={`${styles.briefField} ${styles.briefFieldFull}`}>
+              <label className={styles.briefLabel}>What do you know about your buyers that data can't show?</label>
+              <textarea className={styles.briefInput} rows={2} style={{ resize: 'vertical', lineHeight: 1.5 }}
+                placeholder="e.g. most of our buyers are Gulf-based Egyptian expats buying for their parents; decisions are made during Ramadan family visits"
+                value={brief.audience_notes || ''} onChange={e => set('audience_notes', e.target.value)} />
+            </div>
+            <div className={`${styles.briefField} ${styles.briefFieldFull}`}>
+              <label className={styles.briefLabel}>Never do this (compliance & red lines)</label>
+              <textarea className={styles.briefInput} rows={2} style={{ resize: 'vertical', lineHeight: 1.5 }}
+                placeholder="e.g. never promise ROI percentages, never show beach renders before permit approval, never mention the old project name"
+                value={brief.avoid || ''} onChange={e => set('avoid', e.target.value)} />
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1716,13 +2268,13 @@ function ActiveConfigBadge({ config }) {
   return (
     <div style={{
       marginTop: 10, padding: '8px 12px',
-      background: 'rgba(14,139,139,0.08)', border: '1px solid rgba(14,139,139,0.3)',
-      borderRadius: 2, fontSize: 11, color: 'rgba(14,139,139,0.9)',
+      background: 'var(--accent-dim)', border: '1px solid var(--accent-border)',
+      borderRadius: 10, fontSize: 11, color: 'var(--accent)',
       display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
     }}>
       <span style={{ fontWeight: 700, letterSpacing: '0.06em' }}>⚙ CUSTOM CONFIG:</span>
       {parts.map(p => (
-        <span key={p} style={{ background: 'rgba(14,139,139,0.15)', padding: '2px 8px', borderRadius: 10 }}>{p}</span>
+        <span key={p} style={{ background: 'var(--accent-dim)', padding: '2px 8px', borderRadius: 10 }}>{p}</span>
       ))}
     </div>
   )
@@ -1765,18 +2317,18 @@ function BarChart({ data, title }) {
       {title && <div className={styles.chartTitle}>{title}</div>}
       <div style={{ overflowX: 'auto' }}>
         <svg width={totalW} height={chartH + 36} style={{ display: 'block', overflow: 'visible' }}>
-          <line x1={leftPad} y1={chartH} x2={totalW - 8} y2={chartH} stroke="rgba(196,180,154,0.2)" strokeWidth={1} />
+          <line x1={leftPad} y1={chartH} x2={totalW - 8} y2={chartH} stroke="var(--border)" strokeWidth={1} />
           {data.map((d, i) => {
             const x  = leftPad + i * (groupW + groupGap)
             const bh = ((d.baseline  || 0) / max) * chartH
             const oh = ((d.optimized || 0) / max) * chartH
             return (
               <g key={i}>
-                <rect x={x}             y={chartH - bh} width={barW} height={bh} fill="rgba(196,180,154,0.35)" rx={2} />
-                <rect x={x + barW + barGap} y={chartH - oh} width={barW} height={oh} fill="rgba(14,139,139,0.72)" rx={2} />
-                <text x={x + barW / 2}             y={chartH - bh - 5} textAnchor="middle" fontSize={9}  fill="rgba(100,70,50,0.7)">{fmt(d.baseline)}</text>
-                <text x={x + barW + barGap + barW / 2} y={chartH - oh - 5} textAnchor="middle" fontSize={9}  fill="rgba(14,100,100,0.85)">{fmt(d.optimized)}</text>
-                <text x={x + groupW / 2}           y={chartH + 18}     textAnchor="middle" fontSize={10} fill="rgba(100,70,50,0.55)">{d.label}</text>
+                <rect x={x}             y={chartH - bh} width={barW} height={bh} fill="var(--border-strong)" rx={2} />
+                <rect x={x + barW + barGap} y={chartH - oh} width={barW} height={oh} fill="var(--accent)" rx={2} />
+                <text x={x + barW / 2}             y={chartH - bh - 5} textAnchor="middle" fontSize={9}  fill="var(--text-muted)">{fmt(d.baseline)}</text>
+                <text x={x + barW + barGap + barW / 2} y={chartH - oh - 5} textAnchor="middle" fontSize={9}  fill="var(--accent)">{fmt(d.optimized)}</text>
+                <text x={x + groupW / 2}           y={chartH + 18}     textAnchor="middle" fontSize={10} fill="var(--text-muted)">{d.label}</text>
               </g>
             )
           })}
@@ -1784,10 +2336,10 @@ function BarChart({ data, title }) {
       </div>
       <div style={{ display: 'flex', gap: 16, marginTop: 6 }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-muted)' }}>
-          <span style={{ width: 10, height: 10, background: 'rgba(196,180,154,0.35)', borderRadius: 2, display: 'inline-block' }} /> Baseline
+          <span style={{ width: 10, height: 10, background: 'var(--border-strong)', borderRadius: 2, display: 'inline-block' }} /> Baseline
         </span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-muted)' }}>
-          <span style={{ width: 10, height: 10, background: 'rgba(14,139,139,0.72)', borderRadius: 2, display: 'inline-block' }} /> AI-Optimized
+          <span style={{ width: 10, height: 10, background: 'var(--accent)', borderRadius: 2, display: 'inline-block' }} /> AI-Optimized
         </span>
       </div>
     </div>
@@ -1797,9 +2349,9 @@ function BarChart({ data, title }) {
 function ForecastBars({ forecast }) {
   if (!forecast || !forecast.base) return null
   const vals = [
-    { label: 'Conservative', val: forecast.conservative || 0, color: 'rgba(196,180,154,0.5)' },
-    { label: 'Base Case',    val: forecast.base         || 0, color: 'rgba(14,139,139,0.72)' },
-    { label: 'Optimistic',   val: forecast.optimistic   || 0, color: 'rgba(14,139,139,1)' },
+    { label: 'Conservative', val: forecast.conservative || 0, color: 'var(--border-strong)' },
+    { label: 'Base Case',    val: forecast.base         || 0, color: 'var(--accent)' },
+    { label: 'Optimistic',   val: forecast.optimistic   || 0, color: 'var(--accent-light)' },
   ]
   const max    = Math.max(...vals.map(v => v.val)) * 1.1 || 1
   const chartH = 90
@@ -1813,15 +2365,15 @@ function ForecastBars({ forecast }) {
       <div className={styles.chartTitle}>Revenue Forecast — {forecast.basis || 'Scenario Comparison'}</div>
       <div style={{ overflowX: 'auto' }}>
         <svg width={totalW} height={chartH + 40} style={{ display: 'block', overflow: 'visible' }}>
-          <line x1={0} y1={chartH} x2={totalW} y2={chartH} stroke="rgba(196,180,154,0.2)" strokeWidth={1} />
+          <line x1={0} y1={chartH} x2={totalW} y2={chartH} stroke="var(--border)" strokeWidth={1} />
           {vals.map((v, i) => {
             const x = 10 + i * (barW + gap)
             const h = (v.val / max) * chartH
             return (
               <g key={i}>
                 <rect x={x} y={chartH - h} width={barW} height={h} fill={v.color} rx={3} />
-                <text x={x + barW / 2} y={chartH - h - 6} textAnchor="middle" fontSize={10} fill="rgba(14,80,80,0.85)">{fmt(v.val)}</text>
-                <text x={x + barW / 2} y={chartH + 18}    textAnchor="middle" fontSize={10} fill="rgba(100,70,50,0.55)">{v.label}</text>
+                <text x={x + barW / 2} y={chartH - h - 6} textAnchor="middle" fontSize={10} fill="var(--accent)">{fmt(v.val)}</text>
+                <text x={x + barW / 2} y={chartH + 18}    textAnchor="middle" fontSize={10} fill="var(--text-muted)">{v.label}</text>
               </g>
             )
           })}
@@ -1880,7 +2432,7 @@ function BudgetSimulator({ totalBudget, opt, km }) {
 
 // ─── Lead Score Panel ──────────────────────────────────────────────────────
 
-const PRIORITY_COLORS = { 'HIGH': '#4ADE80', 'MEDIUM-HIGH': 'rgba(14,139,139,0.9)', 'MEDIUM': '#FBBF24', 'LOW': '#F87171' }
+const PRIORITY_COLORS = { 'HIGH': 'var(--accent)', 'MEDIUM-HIGH': 'var(--accent)', 'MEDIUM': '#FBBF24', 'LOW': '#F87171' }
 
 function LeadScorePanel({ scores }) {
   if (!scores || scores.length === 0)
@@ -1890,7 +2442,7 @@ function LeadScorePanel({ scores }) {
       {scores.map((s, i) => {
         const color = PRIORITY_COLORS[s.priority] || 'var(--accent)'
         return (
-          <div key={i} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderLeft: '4px solid ' + color, padding: '16px 20px', borderRadius: 2 }}>
+          <div key={i} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderLeft: '4px solid ' + color, padding: '16px 20px', borderRadius: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
               <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 22, color, minWidth: 40 }}>{'#' + s.rank}</div>
               <div style={{ flex: 1 }}>
@@ -1901,11 +2453,11 @@ function LeadScorePanel({ scores }) {
                 <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 28, color, lineHeight: 1 }}>{s.score}</div>
                 <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.06em' }}>/ 100</div>
               </div>
-              <div style={{ background: color, color: '#fff', padding: '4px 12px', borderRadius: 2, fontSize: 11, fontWeight: 700, letterSpacing: '0.1em' }}>{s.priority}</div>
+              <div style={{ background: color, color: '#fff', padding: '4px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.1em' }}>{s.priority}</div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {Object.entries(s.breakdown || {}).map(([key, val]) => (
-                <div key={key} style={{ background: 'var(--bg-mid)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: 2, fontSize: 11 }}>
+                <div key={key} style={{ background: 'var(--bg-mid)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: 6, fontSize: 11 }}>
                   <span style={{ color: 'var(--text-muted)', marginRight: 4 }}>{key.replace(/_/g, ' ')}</span>
                   <span style={{ fontWeight: 700, color }}>{val}pt</span>
                 </div>
@@ -1921,13 +2473,13 @@ function LeadScorePanel({ scores }) {
 // ─── Campaign Calendar Grid ────────────────────────────────────────────────
 
 const CAL_PHASE_COLORS = {
-  'Awareness':     { bg: 'rgba(14,139,139,0.15)',  border: 'rgba(14,139,139,0.5)',  text: 'rgba(14,139,139,0.9)' },
-  'Consideration': { bg: 'rgba(26,58,92,0.18)',    border: 'rgba(26,58,92,0.5)',    text: 'rgba(80,140,200,0.9)' },
-  'Decision':      { bg: 'rgba(123,21,53,0.15)',   border: 'rgba(123,21,53,0.45)',  text: '#E8A0B0' },
-  'Intent':        { bg: 'rgba(26,58,92,0.18)',    border: 'rgba(26,58,92,0.5)',    text: 'rgba(80,140,200,0.9)' },
-  'Conversion':    { bg: 'rgba(123,21,53,0.15)',   border: 'rgba(123,21,53,0.45)',  text: '#E8A0B0' },
+  'Awareness':     { bg: 'var(--accent-dim)',     border: 'var(--accent-border)',  text: 'var(--accent)' },
+  'Consideration': { bg: 'rgba(6,182,212,0.14)', border: 'rgba(6,182,212,0.45)', text: '#06B6D4' },
+  'Decision':      { bg: 'rgba(16,185,129,0.14)', border: 'rgba(16,185,129,0.45)', text: 'var(--gold)' },
+  'Intent':        { bg: 'rgba(99,102,241,0.12)',  border: 'rgba(99,102,241,0.42)',  text: '#6366F1' },
+  'Conversion':    { bg: 'rgba(139,92,246,0.14)',  border: 'rgba(139,92,246,0.45)',  text: '#8B5CF6' },
 }
-const CAL_DEFAULT = { bg: 'rgba(196,180,154,0.1)', border: 'rgba(196,180,154,0.3)', text: 'var(--text-muted)' }
+const CAL_DEFAULT = { bg: 'var(--bg-mid)', border: 'var(--border)', text: 'var(--text-muted)' }
 
 function CampaignCalendar({ weeklyPlan, onSelectWeek }) {
   if (!weeklyPlan || weeklyPlan.length === 0) return null
@@ -1960,11 +2512,11 @@ function CampaignCalendar({ weeklyPlan, onSelectWeek }) {
                 return (
                   <td key={wi} style={{ padding: 4, textAlign: 'center', borderBottom: '1px solid var(--border)', background: pi % 2 === 0 ? 'var(--bg-card)' : 'transparent', cursor: entry ? 'pointer' : 'default' }} onClick={() => entry && onSelectWeek(wi)}>
                     {entry ? (
-                      <div style={{ background: pc.bg, border: '1px solid ' + pc.border, borderRadius: 2, padding: '4px 6px' }}>
+                      <div style={{ background: pc.bg, border: '1px solid ' + pc.border, borderRadius: 6, padding: '4px 6px' }}>
                         <div style={{ fontSize: 11, fontWeight: 700, color: pc.text }}>{fmt(entry.budget)}</div>
                         <div style={{ fontSize: 9, color: 'var(--text-muted)', marginTop: 1 }}>{(entry.channels||[])[0]||''}</div>
                       </div>
-                    ) : <div style={{ fontSize: 16, color: 'rgba(196,180,154,0.2)' }}>·</div>}
+                    ) : <div style={{ fontSize: 16, color: 'var(--text-muted)' }}>·</div>}
                   </td>
                 )
               })}
@@ -1975,7 +2527,7 @@ function CampaignCalendar({ weeklyPlan, onSelectWeek }) {
       <div style={{ display: 'flex', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
         {Object.entries(CAL_PHASE_COLORS).map(([phase, pc]) => (
           <span key={phase} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-muted)' }}>
-            <span style={{ width: 10, height: 10, background: pc.bg, border: '1px solid ' + pc.border, borderRadius: 2, display: 'inline-block' }} /> {phase}
+            <span style={{ width: 10, height: 10, background: pc.bg, border: '1px solid ' + pc.border, borderRadius: 6, display: 'inline-block' }} /> {phase}
           </span>
         ))}
         <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 4 }}>· Click any cell to expand that week below</span>
@@ -1994,7 +2546,7 @@ const EMAIL_TYPE_LABELS = {
   'urgency_close':  'Day 21 — Urgency Close',
 }
 
-function EmailSequenceDetail({ seq }) {
+function EmailSequenceDetail({ seq, basePath, onEdit, originalAt }) {
   const [activeEmail, setActiveEmail] = useState(0)
   const emails = seq.sequence || []
   return (
@@ -2010,12 +2562,14 @@ function EmailSequenceDetail({ seq }) {
         const e = emails[activeEmail]
         return (
           <div className={styles.strategySection}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
-              <div>
-                <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--text-muted)', marginBottom: 4 }}>Subject Line</div>
-                <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>{e.subject}</div>
-              </div>
-              <CopyBtn text={'Subject: ' + e.subject + '\nPreview: ' + (e.preview_text||'') + '\n\n' + (e.body||'')} />
+            <div style={{ marginBottom: 14 }}>
+              <EditableText
+                label="Subject Line" rows={1}
+                value={e.subject}
+                original={originalAt?.([...basePath, 'sequence', activeEmail, 'subject'])}
+                onSave={v => onEdit([...basePath, 'sequence', activeEmail, 'subject'], v)}
+                render={v => <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>{v}</div>}
+              />
             </div>
             {e.preview_text && (
               <div style={{ marginBottom: 14 }}>
@@ -2023,16 +2577,24 @@ function EmailSequenceDetail({ seq }) {
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic', marginTop: 4 }}>{e.preview_text}</div>
               </div>
             )}
-            <div className={styles.copyBox}><pre className={styles.copyText}>{e.body}</pre></div>
+            <div className={styles.copyBox}>
+              <EditableText
+                label="Email Body" rows={8}
+                value={e.body}
+                original={originalAt?.([...basePath, 'sequence', activeEmail, 'body'])}
+                onSave={v => onEdit([...basePath, 'sequence', activeEmail, 'body'], v)}
+                render={v => <pre className={styles.copyText}>{v}</pre>}
+              />
+            </div>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 8 }}>
-              <div style={{ background: 'rgba(14,139,139,0.85)', color: '#fff', padding: '8px 20px', borderRadius: 2, fontSize: 12, fontWeight: 700, letterSpacing: '0.06em' }}>{e.cta_text}</div>
+              <div style={{ background: 'var(--accent)', color: '#fff', padding: '8px 20px', borderRadius: 10, fontSize: 12, fontWeight: 700, letterSpacing: '0.06em' }}>{e.cta_text}</div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{e.cta_url}</div>
             </div>
           </div>
         )
       })()}
       {seq.recommended_tool && (
-        <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '8px 12px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 2 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '8px 12px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10 }}>
           Recommended sending tool: <strong>{seq.recommended_tool}</strong>
         </div>
       )}
@@ -2061,8 +2623,8 @@ function ComparePanel({ current, baseline }) {
   return (
     <div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
-        {[{ label: 'Current Run', km: cKm, color: 'var(--accent)' }, { label: 'Baseline', km: bKm, color: 'rgba(196,180,154,0.8)' }].map(({ label, km, color }) => (
-          <div key={label} style={{ background: 'var(--bg-card)', border: '1px solid ' + color, borderTop: '3px solid ' + color, padding: '18px 20px', borderRadius: 2 }}>
+        {[{ label: 'Current Run', km: cKm, color: 'var(--accent)' }, { label: 'Baseline', km: bKm, color: 'var(--border-strong)' }].map(({ label, km, color }) => (
+          <div key={label} style={{ background: 'var(--bg-card)', border: '1px solid ' + color, borderTop: '3px solid ' + color, padding: '18px 20px', borderRadius: 10 }}>
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color, marginBottom: 12 }}>{label}</div>
             <div style={{ fontSize: 28, fontWeight: 700, fontFamily: "'Bebas Neue', sans-serif", color }}>{km.projected_roi || '—'}</div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Projected ROI</div>
@@ -2087,7 +2649,7 @@ function ComparePanel({ current, baseline }) {
                   <td style={{ padding: '9px 12px', color: 'var(--text-primary)', fontWeight: 500 }}>{r.label}</td>
                   <td style={{ padding: '9px 12px', textAlign: 'right', color: 'var(--accent)', fontWeight: 700 }}>{r.c != null ? r.c : '—'}</td>
                   <td style={{ padding: '9px 12px', textAlign: 'right', color: 'var(--text-muted)' }}>{r.b != null ? r.b : '—'}</td>
-                  <td style={{ padding: '9px 12px', textAlign: 'right', fontSize: 12, color: diff===null ? 'var(--text-muted)' : better ? '#4ADE80' : '#F87171' }}>
+                  <td style={{ padding: '9px 12px', textAlign: 'right', fontSize: 12, color: diff===null ? 'var(--text-muted)' : better ? 'var(--accent)' : '#F87171' }}>
                     {diff !== null ? (better?'+':'') + diff + '%' : '—'}
                   </td>
                 </tr>
@@ -2122,12 +2684,12 @@ function AnalyticsCharts({ analytics, strategies }) {
   const maxFunnel = Math.max(...funnel.map(f => Math.max(f.base || 0, f.opt || 0)), 1)
   const maxBudget = Math.max(...perP.map(p => p.budget || 0), 1)
   const forecastBars = [
-    { label: 'Conservative', val: forecast.conservative || 0, color: 'rgba(14,139,139,0.5)' },
+    { label: 'Conservative', val: forecast.conservative || 0, color: 'var(--border-strong)' },
     { label: 'Base',         val: forecast.base         || 0, color: 'var(--accent)' },
-    { label: 'Optimistic',   val: forecast.optimistic   || 0, color: '#4ADE80' },
+    { label: 'Optimistic',   val: forecast.optimistic   || 0, color: 'var(--accent-light)' },
   ]
   const maxForecast = Math.max(...forecastBars.map(f => f.val), 1)
-  const chartBox = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 4, padding: 20, flex: '1 1 280px' }
+  const chartBox = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, flex: '1 1 280px' }
   const chartTitle = { fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 16 }
 
   return (
@@ -2136,14 +2698,14 @@ function AnalyticsCharts({ analytics, strategies }) {
       <div style={chartBox}>
         <div style={chartTitle}>Conversion Funnel — Baseline vs AI</div>
         <div style={{ display: 'flex', gap: 12, marginBottom: 10, fontSize: 10 }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={{ width: 10, height: 10, background: 'rgba(196,180,154,0.5)', display: 'inline-block', borderRadius: 2 }} /> Baseline</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={{ width: 10, height: 10, background: 'var(--border-strong)', display: 'inline-block', borderRadius: 2 }} /> Baseline</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={{ width: 10, height: 10, background: 'var(--accent)', display: 'inline-block', borderRadius: 2 }} /> AI-Optimized</span>
         </div>
         {funnel.map((f, i) => (
           <div key={i} style={{ marginBottom: 12 }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>{f.label}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-              {[{ val: f.base, color: 'rgba(196,180,154,0.5)', textColor: 'var(--text-muted)' }, { val: f.opt, color: 'var(--accent)', textColor: 'var(--accent)' }].map((bar, bi) => (
+              {[{ val: f.base, color: 'var(--border-strong)', textColor: 'var(--text-muted)' }, { val: f.opt, color: 'var(--accent)', textColor: 'var(--accent)' }].map((bar, bi) => (
                 <div key={bi} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <div style={{ flex: 1, height: 12, background: 'var(--bg-mid)', borderRadius: 2, overflow: 'hidden' }}>
                     <div style={{ height: '100%', width: ((bar.val || 0) / maxFunnel * 100) + '%', background: bar.color, borderRadius: 2, transition: 'width 0.6s ease' }} />
@@ -2161,7 +2723,7 @@ function AnalyticsCharts({ analytics, strategies }) {
         <div style={chartBox}>
           <div style={chartTitle}>Budget Allocation by Persona (EGP)</div>
           {perP.map((p, i) => {
-            const colors = ['#0E8B8B', '#3B82F6', '#F59E0B', '#8B5CF6', '#EC4899']
+            const colors = ['var(--accent)', '#10B981', '#06B6D4', '#6366F1', '#8B5CF6']
             const c = colors[i % colors.length]
             return (
               <div key={i} style={{ marginBottom: 14 }}>

@@ -1,6 +1,13 @@
 import styles from './Metrics.module.css'
 import { risks } from '../data'
 
+const kpiStats = [
+  { value: "4", label: "Eval Dimensions", sub: "End-to-end coverage" },
+  { value: "0.5+", label: "Silhouette Target", sub: "Cluster separation" },
+  { value: "<5min", label: "1000 Units", sub: "Processing time" },
+  { value: "91%", label: "LLM Quality", sub: "Human-rated output" },
+]
+
 const evalCategories = [
   {
     title: "Clustering Quality",
@@ -48,6 +55,21 @@ export default function Metrics() {
           Four evaluation dimensions ensure MARKESTATE delivers measurable,
           reliable marketing outcomes at every stage.
         </p>
+
+        <div className={styles.kpiBand}>
+          {kpiStats.map((k, i) => (
+            <div key={i} className={styles.kpiCard}>
+              <div className={styles.kpiValue}>{k.value}</div>
+              <div className={styles.kpiLabel}>{k.label}</div>
+              <div className={styles.kpiSub}>{k.sub}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className={styles.sectionHead}>
+          <div className={styles.sectionLabel}>Evaluation Dimensions</div>
+          <h3 className={styles.sectionTitle}>How we measure success</h3>
+        </div>
 
         <div className={styles.evalGrid}>
           {evalCategories.map((cat, i) => (

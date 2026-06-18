@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { patchResult } from './api'
 import Navbar from './components/Navbar'
 import Overview from './components/Overview'
 import Pipeline from './components/Pipeline'
@@ -41,6 +42,7 @@ export default function App() {
   const demoPollRef = useRef(null)
 
   const DEFAULT_AGENT_CONFIG = {
+    review_mode:   false,
     clustering:    { n_clusters: null },
     strategy:      { total_budget: null, tone: 'balanced', refine: false },
     content:       { formats: ['video', 'whatsapp', 'instagram'] },
@@ -49,6 +51,8 @@ export default function App() {
       developer: '', project_name: '', location: '',
       project_type: '', usps: '', payment_plan: '',
       delivery: '', starting_price: '',
+      language: '', brand_voice: '', audience_notes: '',
+      competitors: '', avoid: '',
     },
   }
   const [agentConfig, setAgentConfig]       = useState(DEFAULT_AGENT_CONFIG)
@@ -70,13 +74,38 @@ export default function App() {
     pollRef: demoPollRef,
   }
 
+  // Sandbox scenario -> plan. Scales each strategy's channel budgets so the
+  // global per-channel totals match the scenario, then persists as a user override.
+  const applyScenario = async (targetChannels) => {
+    if (!demoResult || !demoJobId || demoJobId === 'sample-demo') return
+    const current = {}
+    for (const s of demoResult.strategies || [])
+      for (const [c, a] of Object.entries(s.budget_allocation || {}))
+        current[c] = (current[c] || 0) + a
+    const strategies = (demoResult.strategies || []).map(s => {
+      const alloc = Object.fromEntries(Object.entries(s.budget_allocation || {}).map(([c, a]) =>
+        [c, Math.round(a * ((targetChannels[c] ?? current[c] ?? 1) / (current[c] || 1)))]))
+      const total = Object.values(alloc).reduce((x, y) => x + y, 0)
+      return { ...s, budget_allocation: alloc, total_budget: total,
+               est_leads: Math.floor(total / Math.max(s.avg_cpl || 1000, 1)) }
+    })
+    const next = { ...demoResult, strategies }
+    setDemoResult(next)
+    await patchResult(demoJobId, next)
+  }
+
   const renderPage = () => {
     switch (activeNav) {
       case 'Overview':     return <Overview setActiveNav={setActiveNav} />
       case 'Pipeline':     return <Pipeline />
       case 'Agents':       return <Agents agentConfig={agentConfig} setAgentConfig={setAgentConfig} defaultConfig={DEFAULT_AGENT_CONFIG} setActiveNav={setActiveNav} />
       case 'Run Pipeline': return <Demo {...demoProps} agentConfig={agentConfig} setAgentConfig={setAgentConfig} baselineResult={baselineResult} setBaselineResult={setBaselineResult} baselineLabel={baselineLabel} setBaselineLabel={setBaselineLabel} />
-      case 'Simulation':   return <SimulationTab />
+      case 'Simulation':   return (
+        <SimulationTab
+          result={demoResult}
+          onApplyScenario={demoResult && demoJobId && demoJobId !== 'sample-demo' ? applyScenario : undefined}
+        />
+      )
       case 'Run History':  return <RunHistory setActiveNav={setActiveNav} setResult={setDemoResult} setJobId={setDemoJobId} setStatus={setDemoStatus} setCurrentStepIdx={setDemoStepIdx} setStepMessages={setDemoStepMsgs} />
       case 'Tools':        return <Tools />
       case 'Metrics':      return <Metrics />
@@ -122,7 +151,7 @@ export default function App() {
           Multi-Agent Marketing Framework · NGU 2025
         </span>
         <span style={{ fontSize: 12, color: 'var(--text-muted)', opacity: 0.5 }}>
-          LLMs + RAG + Unsupervised ML
+          LLMs + Unsupervised ML + Agent-Based Simulation
         </span>
       </footer>
     </>

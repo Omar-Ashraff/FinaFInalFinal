@@ -1,8 +1,9 @@
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { logoutUser } from '../api'
 import styles from './Navbar.module.css'
 import { navItems } from '../data'
+import { logoutUser } from '../api'
+import { LogoMark } from './Logo'
 
 export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode }) {
   const { user, logout } = useAuth()
@@ -15,7 +16,7 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
   }
 
   const doLogout = () => {
-    logoutUser().catch(() => {})  // invalidate the JWT server-side; ignore failures
+    logoutUser().catch(() => {})   // revoke JWT server-side; ignore failures
     logout()
     navigate('/login')
   }
@@ -23,7 +24,7 @@ export default function Navbar({ activeNav, setActiveNav, darkMode, setDarkMode 
   return (
     <nav className={styles.nav}>
       <div className={styles.brand}>
-        <div className={styles.logo}>M</div>
+        <LogoMark size={32} />
         <span className={styles.brandName}>MARKESTATE</span>
         <span className={styles.brandSub}>Multi-Agent AI</span>
       </div>

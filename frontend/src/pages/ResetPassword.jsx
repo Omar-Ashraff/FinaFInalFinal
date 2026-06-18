@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { resetPassword } from '../api'
 import styles from './Login.module.css'
+import { LogoMark } from '../components/Logo'
 
 export default function ResetPassword() {
   const [params]                    = useSearchParams()
@@ -44,7 +45,7 @@ export default function ResetPassword() {
     <div className={styles.page}>
       <div className={styles.card}>
         <div className={styles.logo}>
-          <div className={styles.logoBox}>M</div>
+          <LogoMark size={36} />
           <span className={styles.logoName}>MARKESTATE</span>
         </div>
 
