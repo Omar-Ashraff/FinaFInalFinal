@@ -1,5 +1,4 @@
 .shell {
-  display: flex;
   min-height: 100vh;
   background: var(--bg);
 }
@@ -87,7 +86,16 @@
 .content {
   max-width: 1000px;
   margin: 0 auto;
-  padding: 36px 40px;
+  padding: 36px 40px 80px;
+}
+
+.pageHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
 }
 
 .pageTitle {
@@ -100,64 +108,91 @@
 .pageSubtitle {
   font-size: 13px;
   color: var(--text-muted);
-  margin: 0 0 28px;
+  margin: 0;
 }
 
-/* ── Company grid ── */
-.companyGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
-  margin-bottom: 32px;
+.statStrip {
+  display: flex;
+  gap: 28px;
 }
 
-.companyCard {
-  background: var(--bg-card);
+.stat {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.statVal {
+  display: block;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+/* ── Company list ── */
+.companyList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 40px;
+}
+
+.companyBlock {
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 20px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.companyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 16px 20px;
+  background: none;
+  border: none;
   cursor: pointer;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.15s;
 }
 
-.companyCard:hover {
-  border-color: var(--accent);
-  box-shadow: 0 2px 12px rgba(14,139,139,0.1);
-}
+.companyRow:hover { background: var(--bg-card-hover); }
+.companyRow.selected { background: var(--accent-dim); }
 
-.companyCard.selected {
-  border-color: var(--accent);
-  background: rgba(14,139,139,0.04);
+.companyId {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 200px;
 }
 
 .companyName {
   font-size: 15px;
   font-weight: 700;
   color: var(--text-primary);
-  margin: 0 0 4px;
 }
 
 .companyMeta {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin: 0 0 12px;
-}
-
-.companyStats {
   display: flex;
-  gap: 16px;
+  gap: 6px;
 }
 
-.companyStat {
-  font-size: 11px;
+.companyNumbers {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.usageCell { min-width: 180px; }
+
+.usageLabel {
+  font-size: 10px;
   color: var(--text-muted);
-}
-
-.companyStatVal {
-  display: block;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-primary);
+  margin-bottom: 5px;
 }
 
 .meter {
@@ -165,7 +200,6 @@
   background: var(--border);
   border-radius: 2px;
   overflow: hidden;
-  margin-top: 12px;
 }
 
 .meterFill {
@@ -174,40 +208,59 @@
   border-radius: 2px;
 }
 
+.chevron {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* ── Detail panel ── */
 .detailPanel {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
+  border-top: 1px solid var(--border);
 }
 
 .detailHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 12px 20px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-mid);
 }
 
 .detailTitle {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-primary);
 }
 
-.detailClose {
-  background: none;
-  border: none;
+.readonlyNote {
+  font-size: 11px;
   color: var(--text-muted);
-  cursor: pointer;
-  font-size: 16px;
-  padding: 0;
 }
 
+/* ── Runs section ── */
+.runsSection {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.sectionTitle {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  margin: 0;
+  padding: 12px 20px;
+  background: var(--bg-mid);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ── Tables ── */
 table {
   width: 100%;
   border-collapse: collapse;
@@ -234,6 +287,7 @@ td {
 
 tr:last-child td { border-bottom: none; }
 
+/* ── Badges ── */
 .badge {
   display: inline-block;
   padding: 2px 8px;
@@ -243,25 +297,31 @@ tr:last-child td { border-bottom: none; }
   text-transform: uppercase;
 }
 
-.badgeActive   { background: rgba(74,222,128,0.15); color: #4ADE80; }
+.badgeActive   { background: rgba(5,150,105,0.12);   color: #059669; }
 .badgeInactive { background: rgba(248,113,113,0.15); color: #F87171; }
-.badgeRep  { background: rgba(14,139,139,0.15); color: var(--accent); }
-.badgeUser { background: rgba(107,114,128,0.15); color: #6B7280; }
+.badgeRep      { background: var(--accent-dim);      color: var(--accent-text); }
+.badgeUser     { background: rgba(107,114,128,0.15); color: #6B7280; }
 
-.readonlyNote {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-  padding: 0;
-}
+.tier_starter    { background: rgba(107,114,128,0.15); color: #6B7280; }
+.tier_pro        { background: var(--accent-dim);      color: var(--accent-text); }
+.tier_enterprise { background: rgba(245,158,11,0.15);  color: #D97706; }
 
+/* ── States ── */
 .emptyState {
   padding: 40px;
   text-align: center;
   color: var(--text-muted);
   font-size: 13px;
+  line-height: 1.6;
+  max-width: 440px;
+  margin: 0 auto;
+}
+
+.emptyTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 6px;
 }
 
 .loading {

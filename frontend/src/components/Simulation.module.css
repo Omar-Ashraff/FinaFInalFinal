@@ -109,6 +109,16 @@
 .runBtn:hover:not(:disabled) { opacity: .88; transform: translateY(-1px); }
 .runBtn:disabled { opacity: .5; cursor: not-allowed; }
 
+.resetBtn {
+  flex: 0 0 auto;
+  background: none; border: 1px solid var(--border); color: var(--text-secondary);
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  padding: 13px 14px; border-radius: 3px; cursor: pointer; font-family: inherit;
+  display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  transition: border-color .2s, color .2s;
+}
+.resetBtn:hover { border-color: var(--accent); color: var(--accent); }
+
 .spinner {
   display: inline-block; width: 13px; height: 13px;
   border: 2px solid rgba(255,255,255,.3); border-top-color: #fff;

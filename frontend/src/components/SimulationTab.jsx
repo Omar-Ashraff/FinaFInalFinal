@@ -258,13 +258,13 @@ export default function SimulationTab() {
   // Draw on mount and when stopped
   useEffect(() => { draw() }, [ticks === 0, draw])
 
-  const reset = () => {
+  // Accepts explicit values because callers often reset right after a
+  // setState call, when the closure still holds the previous value.
+  const reset = (nextCount = agentCount, nextAI = useAI) => {
     setRunning(false)
     cancelAnimationFrame(rafRef.current)
-    setTimeout(() => {
-      initAgents(agentCount, useAI)
-      setTimeout(draw, 50)
-    }, 50)
+    initAgents(nextCount, nextAI)
+    requestAnimationFrame(() => drawRef.current?.())
   }
 
   const convRate = stats.converted + stats.dropped > 0
@@ -305,10 +305,10 @@ export default function SimulationTab() {
             <div>
               <div className={styles.presetLabel}>Mode</div>
               <div className={styles.presetBtns}>
-                <button className={`${styles.presetBtn} ${useAI ? styles.presetActive : ''}`} onClick={() => { setUseAI(true); reset() }}>
+                <button className={`${styles.presetBtn} ${useAI ? styles.presetActive : ''}`} onClick={() => { setUseAI(true); reset(agentCount, true) }}>
                   ◈ AI-Optimized (MARKESTATE)
                 </button>
-                <button className={`${styles.presetBtn} ${!useAI ? styles.presetActive : ''}`} onClick={() => { setUseAI(false); reset() }}>
+                <button className={`${styles.presetBtn} ${!useAI ? styles.presetActive : ''}`} onClick={() => { setUseAI(false); reset(agentCount, false) }}>
                   ○ Baseline (Traditional)
                 </button>
               </div>
@@ -322,7 +322,7 @@ export default function SimulationTab() {
                   <span className={styles.sliderVal}>{agentCount}</span>
                 </div>
                 <input type="range" className={styles.range} min={20} max={120} step={10} value={agentCount}
-                  onChange={e => { setAgentCount(+e.target.value); reset() }} />
+                  onChange={e => { const v = +e.target.value; setAgentCount(v); reset(v) }} />
               </div>
               <div className={styles.sliderRow}>
                 <div className={styles.sliderTop}>
@@ -414,7 +414,7 @@ export default function SimulationTab() {
                           cursor: 'pointer', fontFamily: 'inherit',
                         }}
                       >
-                        Reset
+                        Clear
                       </button>
                     )}
                   </div>
@@ -437,7 +437,9 @@ export default function SimulationTab() {
               <button className={styles.runBtn} onClick={() => setRunning(r => !r)}>
                 {running ? '⏸ Pause' : '▶ Run Simulation'}
               </button>
-              <button className={styles.runBtn} style={{ background: 'var(--bg-mid)', color: 'var(--text-secondary)', border: '1px solid var(--border)', flex: '0 0 auto', padding: '13px 16px' }} onClick={reset}>↺</button>
+              <button className={styles.resetBtn} onClick={() => reset()} title="Reset simulation">
+                ↺ Reset
+              </button>
             </div>
           </div>
 
