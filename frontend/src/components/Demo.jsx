@@ -35,6 +35,7 @@ export default function Demo({
   error, setError,
   backendStatus, setBackendStatus,
   weeks, setWeeks,
+  runName = '', setRunName = () => {},
   inspectedStep, setInspectedStep,
   pollRef,
   agentConfig = {},
@@ -122,7 +123,7 @@ export default function Demo({
     setStatus('uploading'); setError(null); setResult(null)
     setCurrentStepIdx(-1); setStepMessages({}); setInspectedStep(null)
     try {
-      const { job_id } = await runPipeline(file, weeks, agentConfig)
+      const { job_id } = await runPipeline(file, weeks, agentConfig, runName)
       setJobId(job_id)
       setStatus('running')
       startWebSocket(job_id)
@@ -291,6 +292,26 @@ export default function Demo({
                 </span>
               </span>
             </label>
+
+            {file && !isRunning && !isDone && (
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, letterSpacing: '0.04em',
+                                color: 'var(--text-secondary)', marginBottom: 6 }}>
+                  Run name <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional \u2014 shows in Run History)</span>
+                </label>
+                <input
+                  type="text"
+                  value={runName}
+                  onChange={e => setRunName(e.target.value.slice(0, 80))}
+                  placeholder="e.g. Hyde Park \u2014 North Coast launch"
+                  style={{
+                    width: '100%', padding: '9px 12px', fontSize: 13, fontFamily: 'inherit',
+                    color: 'var(--text-primary)', background: 'var(--bg)',
+                    border: '1px solid var(--border)', borderRadius: 6, boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            )}
 
             <div className={styles.controls}>
               <button className={styles.btnPrimary}
