@@ -353,8 +353,16 @@ class ReviewApproval(BaseModel):
 
 
 @app.post("/pipeline/review/{job_id}")
-def pipeline_review_approve(job_id: str, body: ReviewApproval):
+def pipeline_review_approve(
+    job_id: str,
+    body: ReviewApproval,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
     """Approve the current checkpoint (optionally with inline edits) and resume."""
+    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+    if not _can_view_job(current_user, db_job, db):
+        raise HTTPException(status_code=403, detail="You don't have access to this run")
     j = jobs.get(job_id)
     if not j:
         raise HTTPException(status_code=404, detail="Job not found or not running")
@@ -530,7 +538,14 @@ def pipeline_regenerate(
 
 
 @app.get("/pipeline/regenerate/status/{job_id}")
-def pipeline_regenerate_status(job_id: str):
+def pipeline_regenerate_status(
+    job_id: str,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    db_job = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+    if not _can_view_job(current_user, db_job, db):
+        raise HTTPException(status_code=403, detail="You don't have access to this run")
     j = jobs.get(f"regen:{job_id}")
     if not j:
         raise HTTPException(status_code=404, detail="No regeneration in progress for this job")

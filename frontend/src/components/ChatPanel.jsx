@@ -77,14 +77,14 @@ export default function ChatPanel({ context }) {
           <div className={styles.keyBar}>
             {apiKey ? (
               <>
-                <span className={styles.keyOk}>● Claude API key set</span>
+                <span className={styles.keyOk}>● Using your own Claude key</span>
                 <button className={styles.keyLink} onClick={clearKey}>Remove</button>
                 <button className={styles.keyLink} onClick={() => setShowKeyForm(v => !v)}>Change</button>
               </>
             ) : (
               <>
-                <span className={styles.keyMissing}>⚠ No API key — responses will be limited</span>
-                <button className={styles.keyLink} onClick={() => setShowKeyForm(v => !v)}>Add key</button>
+                <span className={styles.keyOk}>● Using the server's AI (Claude / Groq / Gemini)</span>
+                <button className={styles.keyLink} onClick={() => setShowKeyForm(v => !v)}>Use my own key</button>
               </>
             )}
           </div>
